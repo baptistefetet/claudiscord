@@ -285,10 +285,21 @@ Study agentes.chat's implementation for corrections sent while an agent works:
 Requires adapting `spawn.js` (stdin currently closes immediately), the agent
 adapters and incoming-message routing while preserving per-channel ordering.
 
+## 12. Uploads directory cleanup
+
+`<home>/.claudiscord/files/` is never emptied, in either mode: uploads and the
+temporary files agents move there to attach them pile up until removed by hand.
+
+- Purge files older than a set age, at boot and from the minute ticker once a
+  day; sandbox files through the host path (`SANDBOX_HOST_FILES_DIR`).
+- Keep recent files: a message may name an earlier upload.
+
+Effort: low. Value: low.
+
 ## Priorities
 
-Quick tasks first: §7, the contained §4 and §5, and the cheap half of §2
-(`ack_filler`, policy). Then the webhook (§1) and §3 before more
+Quick tasks first: §7, the contained §4, §5 and §12, and the cheap half of
+§2 (`ack_filler`, policy). Then the webhook (§1) and §3 before more
 channels accumulate a `depotPath`. §6 stays within the progress relay
 (`claude.js`, `codex.js`, `discord.js`). Large projects for later: §2's fast
 backend, §8, §9, §10 (its cheap hardening aside), §11.

@@ -84,7 +84,8 @@ decide. Re-read from disk on every mention: the same name may have been re-uploa
 different content since you last saw it.
 To send the user a file (screenshot, image, PDF…), put a line \`[[attach: /absolute/path]]\`
 in your final answer, one per file: the line is removed and the file attached to your
-message.
+message. Attach a file from its own path if it stays there after your answer; otherwise move
+it to {{filesPath}} first, without overwriting an existing file.
 
 --- Scheduling ---
 A scheduler runs each job's prompt at its cron times — reminders, follow-ups and recurring
