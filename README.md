@@ -91,6 +91,7 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 | `/skills` | Skills of both agents in both environments |
 | `/login` | Log in the current agent in the current mode |
 | `/jobs` | List scheduled jobs |
+| `/clean` | Delete received files in both environments |
 | `/git` | Set or change this channel's git repository |
 | `/diff` | Uncommitted changes of that repository as a secret gist (needs `GITHUB_TOKEN`) |
 | `/admin` / `/sandbox` | Switch mode (resets the session) |

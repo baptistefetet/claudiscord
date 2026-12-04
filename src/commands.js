@@ -38,6 +38,7 @@ const { getClient, resolveChannelName, sendChunked } = require('./discord');
 const { handleGit, handleDiff, finishPendingDepotPath, cancelPendingDepotPath } = require('./diff');
 const { listSkills } = require('./skills');
 const { loadAllJobs } = require('./jobs-store');
+const { cleanUploads } = require('./uploads');
 const log = require('./logger');
 
 const UPDATE_SANDBOX_SCRIPT = path.resolve(__dirname, '..', 'scripts', 'update-sandbox.sh');
@@ -252,6 +253,28 @@ async function handleUpgrade({ channel, mode }) {
 			await channel.send(`Upgrade error: ${err.message.slice(0, 300)}`);
 		}
 	}).catch(err => log.error('Upgrade maintenance error:', err.message));
+	return true;
+}
+
+/**
+ * /clean — empty the uploads dir of both environments. Global maintenance, so no
+ * queued prompt loses the files it was handed. Accepted gap: uploads are saved
+ * outside the queue, so a file sent during the clean itself can go with it.
+ */
+async function handleClean({ channel }) {
+	if (isBusy()) {
+		await channel.send('⏳ An execution or maintenance operation is running. Retry `/clean` when the bot is idle.');
+		return true;
+	}
+	await runMaintenance(async () => {
+		const lines = [];
+		for (const [label, mode] of [['🖥️ Admin', 'admin'], ['📦 Sandbox', 'sandbox']]) {
+			const { count, error } = await cleanUploads(mode);
+			if (error) log.error(`Clean ${mode} error:`, error);
+			lines.push(`${label}: ${count} file(s) deleted${error ? ` ⚠️ ${error.slice(0, 300)}` : ''}`);
+		}
+		await channel.send(lines.join('\n'));
+	}).catch(err => log.error('Clean maintenance error:', err.message));
 	return true;
 }
 
@@ -572,6 +595,7 @@ const COMMANDS = [
 	{ name: '/skills', help: 'List each agent\'s skills (admin + sandbox)', handler: handleSkills },
 	{ name: '/login', help: 'Refresh current agent login via a Discord-friendly link', handler: handleLogin },
 	{ name: '/jobs', help: 'List all scheduled jobs (admin + sandbox)', handler: handleJobs },
+	{ name: '/clean', help: 'Delete the received files (admin + sandbox)', handler: handleClean },
 	{ name: '/git', help: 'Set this channel\'s git repository (used by /diff)', handler: handleGit },
 	{ name: '/diff', help: 'Show the uncommitted changes of this channel\'s repository', handler: handleDiff },
 	{ name: '/admin', help: 'Switch this channel to admin mode (host)', handler: handleAdmin },

@@ -1,7 +1,14 @@
 const fs = require('fs');
 const path = require('path');
-const { ADMIN_FILES_DIR, SANDBOX_HOST_FILES_DIR } = require('./config');
-const { writeSandboxUpload, DOCKER_AVAILABLE } = require('./container');
+const { execFile } = require('child_process');
+const {
+	ADMIN_FILES_DIR,
+	SANDBOX_HOST_FILES_DIR,
+	SANDBOX_FILES_DIR,
+	CONTAINER_NAME,
+	DOCKER_CMD_TIMEOUT,
+} = require('./config');
+const { writeSandboxUpload, ensureContainer, DOCKER_AVAILABLE } = require('./container');
 const log = require('./logger');
 
 // Build a filesystem-safe basename and make it unique within the current batch.
@@ -41,4 +48,32 @@ async function saveUploads(attachments, mode) {
 	return names;
 }
 
-module.exports = { saveUploads };
+// Empties the directory and prints one dot per non-directory entry removed, so
+// the count survives any file name. find never follows symlinks, and in the
+// sandbox it runs as the container user: a planted link is removed, never its
+// target.
+const CLEAN_SCRIPT = 'test -d "$1" || exit 0; exec find "$1" -mindepth 1 -type d -delete -o ! -type d -delete -printf .';
+
+// Delete everything in a mode's uploads dir. Resolves { count, error }; count is
+// what was actually removed, even when some entries failed.
+function cleanUploads(mode) {
+	let cmd = 'sh';
+	let args = ['-c', CLEAN_SCRIPT, 'sh', ADMIN_FILES_DIR];
+	if (mode === 'sandbox') {
+		if (!DOCKER_AVAILABLE || !SANDBOX_HOST_FILES_DIR) return Promise.resolve({ count: 0, error: 'sandbox not available' });
+		try {
+			ensureContainer();
+		} catch (err) {
+			return Promise.resolve({ count: 0, error: err.message });
+		}
+		cmd = 'docker';
+		args = ['exec', CONTAINER_NAME, 'sh', '-c', CLEAN_SCRIPT, 'sh', SANDBOX_FILES_DIR];
+	}
+	return new Promise(resolve => execFile(cmd, args, { encoding: 'utf8', timeout: DOCKER_CMD_TIMEOUT },
+		(err, stdout, stderr) => resolve({
+			count: (stdout || '').length,
+			error: err ? (String(stderr || '').trim() || err.message) : null,
+		})));
+}
+
+module.exports = { saveUploads, cleanUploads };
