@@ -63,7 +63,7 @@ scripts/update-sandbox.sh   apt upgrade inside the container (/upgrade)
 - Agent binaries come from the host, bind-mounted read-only at container creation: Claude's `versions/` dir and Codex's `releases/` dir (directories, so updates are visible; the image wrappers run the highest version). Never mount `CODEX_HOME`: it holds the admin `auth.json`. Sources are layout-checked before mounting, so a package-manager Codex is host-only.
 - Mounts are fixed at creation: a stale one shows up as a `/version` mismatch, fixed by recreating the container.
 - Claudiscord never changes host permissions at runtime; `rebuild-sandbox.sh` opens the Claude versions dir once. The container `claude` UID/GID follow `SANDBOX_HOME` ownership (build arg + `readSandboxIds` for every chown).
-- Base image pinned to `node:22-bookworm-slim` (glibc 2.36) for binary compatibility.
+- Base image pinned to `node:26-bookworm-slim` (glibc 2.36) for binary compatibility.
 - The container user owns the sandbox home: overwrites go through `refreshContainerFile` (single `O_NOFOLLOW` fd), seed-only writes are guarded by `existsSync`.
 - Host and sandbox credentials are independent; `/login` targets the channel's current mode and agent.
 

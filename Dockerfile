@@ -1,6 +1,6 @@
 # The Debian release is pinned because it fixes the glibc the bind-mounted
 # host binaries link against. bookworm ships 2.36.
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 
 # UID/GID of the in-container `claude` user. rebuild-sandbox.sh sets these
 # to match the owner of SANDBOX_HOME on the host so bind-mounted files
