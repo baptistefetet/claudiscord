@@ -46,6 +46,8 @@ const RESENT_NOTE = 'Repeats a request already delegated since the user last spo
 // A result spoken while a later request is pending sounds like it overrules that request.
 const OUTDATED_NOTE = 'A later request is still pending: wherever it changes this result, present that part as being changed, not as the final state. Do not ask a question that request already answers: say it is being handled.';
 const NO_ACTION = 'VOICE_NO_ACTION';
+// The agent also answers it to explicit delegations once it has seen it in the session.
+const NO_ACTION_RESULT = 'No action needed.';
 const FOLLOWUP_NOTE = `[The user spoke during or right after a voice task. Handle any new request in <input> using the conversation as context. That task's result is being said aloud even if <transcript_delta> does not show it yet: do not repeat it. If <input> only acknowledges, chats or asks something already answered aloud, take no action and reply exactly ${NO_ACTION}.]`;
 const GREETING_NOTE = 'The call just started: greet the user in one short sentence, without saying your name.';
 // Transcript sent with a delegation, oldest part dropped first (Codex caps it at 4 KB).
@@ -441,7 +443,7 @@ function dispatchBatch(session, batch) {
 	const chatProgress = channel ? startProgressReporter(channel, { typing: false }) : null;
 	let lastProgress = 0;
 	const onProgress = (progress) => {
-		if (!batch.id && progress?.summary?.trim() === NO_ACTION) return;
+		if (progress?.summary?.trim() === NO_ACTION) return;
 		chatProgress?.update(progress);
 		if (!progress?.summary || Date.now() - lastProgress < PROGRESS_MIN_INTERVAL_MS) return;
 		lastProgress = Date.now();
@@ -478,8 +480,13 @@ function dispatchBatch(session, batch) {
 			if (session.latest === batch) session.latest = null;
 		})
 		.then(async (result) => {
-			if (!batch.id && !result.files.length && result.result?.trim() === NO_ACTION) return;
-			const reply = result.result || (result.files.length ? '' : 'Empty reply.');
+			const dismissed = result.result?.trim() === NO_ACTION;
+			if (dismissed && !result.files.length) {
+				// An explicit delegation still expects its result.
+				if (batch.id) speakResult(NO_ACTION_RESULT);
+				return;
+			}
+			const reply = dismissed ? '' : result.result || (result.files.length ? '' : 'Empty reply.');
 			chatProgress?.clear();
 			// Spoken first: the FIFO is already released, so the next run could finish
 			// during the chat post.

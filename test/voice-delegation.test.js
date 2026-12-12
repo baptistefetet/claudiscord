@@ -8,7 +8,7 @@ const filename = require.resolve('../src/voice');
 const source = readFileSync(filename, 'utf8') + `
 return {
 	handleLiveEvent, leaveVoice, setActive: session => { active = session; },
-	MERGED_NOTE, RESENT_NOTE, OUTDATED_NOTE, NO_ACTION, OVERLAP_NOTE,
+	MERGED_NOTE, RESENT_NOTE, OUTDATED_NOTE, NO_ACTION, NO_ACTION_RESULT, OVERLAP_NOTE,
 	DELEGATION_GRACE_MS, DELEGATION_MAX_HOLD_MS, MAX_SPOKEN_RESULT_CHARS,
 };`;
 
@@ -19,6 +19,7 @@ function setup(t, { fifo = false } = {}) {
 	const runs = []; // executePrompt calls, settled by the test
 	const chat = [];
 	const appended = [];
+	const progress = []; // chat progress updates
 	const state = { busy: false };
 	const stubs = {
 		'./config': { VOICE_IDLE_TIMEOUT_MS: 3_600_000 },
@@ -38,8 +39,9 @@ function setup(t, { fifo = false } = {}) {
 		'./scheduler': { reloadJobs() {} },
 		'./discord': {
 			getClient: () => ({ channels: { cache: { get: () => ({}) } } }),
-			sendChunked: async (channel, text) => { chat.push(text); },
-			startProgressReporter: () => ({ update() {}, clear() {} }),
+			// A post with files is recorded as [text, ...file names].
+			sendChunked: async (channel, text, options, files = []) => { chat.push(files.length ? [text, ...files.map(f => f.name)] : text); },
+			startProgressReporter: () => ({ update: update => progress.push(update), clear() {} }),
 		},
 	};
 	const imports = Object.assign(id => stubs[id] || require(id), { resolve: require.resolve });
@@ -71,7 +73,7 @@ function setup(t, { fifo = false } = {}) {
 
 	const emit = event => voice.handleLiveEvent(session, call, event);
 	return {
-		...voice, session, runs, chat, appended, state,
+		...voice, session, runs, chat, appended, progress, state,
 		tick: ms => t.mock.timers.tick(ms),
 		// Let the promise chains of a settled run finish.
 		flush: () => new Promise(setImmediate),
@@ -386,6 +388,25 @@ test('small talk can finish silently and idle turns and noise start no work', as
 	await v.flush();
 	assert.deepEqual(v.appended, previous);
 	assert.deepEqual(v.chat, ['🎙️ Check Boardy', 'Boardy is up.']);
+	assert.equal(v.session.pending, 0);
+});
+
+test('an explicit delegation dismissed by the agent gets a short result, nothing in the chat', async t => {
+	const v = setup(t);
+	const run = request(v, 'd1', "OK, c'est parfait, on a fini");
+	assert.ok(!run.take().includes(v.NO_ACTION));
+	run.options.onProgress({ summary: v.NO_ACTION });
+	run.resolve({ result: `${v.NO_ACTION}\n`, files: [] });
+	await v.flush();
+	assert.deepEqual(v.appended, [{ id: 'd1', channel: 'speakable', text: v.NO_ACTION_RESULT }]);
+	assert.deepEqual(v.chat, ["🎙️ OK, c'est parfait, on a fini"]);
+	assert.deepEqual(v.progress, []);
+	const withFile = request(v, 'd2', 'Send the log');
+	withFile.take();
+	withFile.resolve({ result: v.NO_ACTION, files: [{ name: 'log.txt' }] });
+	await v.flush();
+	assert.deepEqual(v.notes('d2'), ['Files sent in the chat.']);
+	assert.deepEqual(v.chat.slice(1), ['🎙️ Send the log', ['', 'log.txt']]);
 	assert.equal(v.session.pending, 0);
 });
 
