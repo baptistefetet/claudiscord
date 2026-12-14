@@ -148,10 +148,10 @@ function handleSessionCleared(channelId, reason) {
 
 async function runPreCheck(job) {
 	const home = job.mode === 'admin' ? ADMIN_USER_HOME : SANDBOX_USER_HOME;
-	const args = ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'];
+	// Commands in the script may read stdin. Keep the source in one Bash argument.
+	const args = ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', '--', job.preCheck];
 	const options = {
 		label: `Pre-check '${jobKey(job)}'`,
-		input: job.preCheck,
 		env: { HOME: home, PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', TZ: 'Europe/Paris' },
 		timeoutMs: PRE_CHECK_TIMEOUT_MS,
 		maxOutputBytes: PRE_CHECK_MAX_BYTES,

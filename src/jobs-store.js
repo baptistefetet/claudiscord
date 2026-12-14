@@ -63,7 +63,7 @@ function rowToJob(row) {
 	return {
 		id: row.id,
 		prompt: row.prompt,
-		preCheck: row.pre_check ?? null,
+		preCheck: row.pre_check?.trim() ? row.pre_check : null,
 		cron: row.cron,
 		remaining: row.remaining,
 		// A database predating the column yields undefined here, which reads as

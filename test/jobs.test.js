@@ -97,6 +97,24 @@ test('an unconditional job passes the original prompt unchanged', async t => {
 	assert.equal(runs[0].prompt, job.prompt);
 });
 
+test('empty and whitespace-only scripts load as unconditional jobs', async t => {
+	const { store, sql, run, runs } = setup(t);
+	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, pre_check) VALUES
+		('empty', '123', 'Read', '* * * * *', ''),
+		('spaces', '123', 'Read', '* * * * *', ' \t\n ');`);
+	for (const job of store.loadAllJobs()) {
+		assert.equal(job.preCheck, null);
+		await run(job);
+	}
+	assert.deepEqual(runs.map(r => r.prompt), ['Read', 'Read']);
+});
+
+test('a command reading stdin cannot consume the remaining pre-check script', async t => {
+	const { run, job, runs } = setup(t);
+	await run({ ...job, preCheck: "cat\necho after\ncat <<'END'\n$HOME\nEND\n" });
+	assert.match(runs[0].prompt, /^Read\n\n\[.*\]\nafter\n\$HOME\n$/);
+});
+
 test('a pre-check failure never forwards partial output or consumes a run', async t => {
 	const { run, job, runs, messages, store, sql } = setup(t);
 	sql("INSERT INTO jobs (id, channel_id, prompt, cron, remaining) VALUES ('test', '123', 'Read', '* * * * *', 1)");
@@ -121,11 +139,11 @@ test('timeout and combined stdout/stderr byte limit fail closed', async t => {
 test('sandbox checks run outside the channel queue and never fall back to host Bash', async t => {
 	const calls = [];
 	const { run, job, runs, messages } = setup(t, (args, options) => {
-		calls.push({ busy: queue.isBusy(job.channelId), input: options.input });
+		calls.push({ busy: queue.isBusy(job.channelId), args: args.slice(-3), input: options.input });
 		throw new Error('no Docker');
 	});
 	await run({ ...job, mode: 'sandbox', preCheck: 'echo unexpected' });
-	assert.deepEqual(calls, [{ busy: false, input: 'echo unexpected' }]);
+	assert.deepEqual(calls, [{ busy: false, args: ['-c', '--', 'echo unexpected'], input: undefined }]);
 	assert.match(messages[0], /Pre-check failed/);
 	assert.deepEqual(runs, []);
 });
