@@ -56,16 +56,13 @@ function setup(t, spawnSandboxCheck) {
 	return { file, store, sql, run, job, runs, messages };
 }
 
-test('upgrade preserves a one-shot, blank output leaves it pending, data fires it once', async t => {
+test('blank output leaves a one-shot pending until a check returns data', async t => {
 	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
 	const { file, store, sql, run, runs, messages } = setup(t);
-	sql(`ALTER TABLE jobs DROP COLUMN pre_check;
-		PRAGMA user_version = 4;
-		INSERT INTO jobs (id, channel_id, prompt, cron, remaining, last_run)
+	assert.equal(sql('PRAGMA user_version'), '5');
+	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, remaining, last_run)
 		VALUES ('once', '123', 'Read', '* * * * *', 1, 'previous');`);
 	store.ensureDb(file);
-	store.ensureDb(file);
-	assert.equal(sql('PRAGMA user_version'), '5');
 	const read = () => store.loadAllJobs()[0];
 	assert.equal(read().preCheck, null);
 	sql("UPDATE jobs SET pre_check = 'echo diagnostic >&2\necho \" \"'");

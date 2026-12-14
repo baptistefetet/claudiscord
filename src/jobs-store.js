@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 	description     TEXT,
 	pre_check       TEXT
 ) STRICT;
+PRAGMA user_version = 5;
 `;
 
 function fileFor(mode) {
@@ -55,10 +56,7 @@ function sqlLit(value) {
 }
 
 function ensureDb(file) {
-	const columns = runSqlite(file, "SELECT name FROM pragma_table_info('jobs');").trim();
-	if (columns.split('\n').includes('pre_check')) return;
-	const schema = columns ? 'ALTER TABLE jobs ADD COLUMN pre_check TEXT;' : SCHEMA;
-	runSqlite(file, `BEGIN IMMEDIATE;\n${schema}\nPRAGMA user_version = 5;\nCOMMIT;`);
+	runSqlite(file, SCHEMA);
 }
 
 function rowToJob(row) {
