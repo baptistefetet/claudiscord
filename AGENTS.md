@@ -11,7 +11,7 @@ Discord message (DM, guild channel, thread, text-in-voice)
   -> authorized user only (AUTHORIZED_USER_ID, required at boot) -> command dispatcher
   -> executePrompt(agent, mode, prompt, { tier: 'high' })   [FIFO keyed by channelId]
        mode admin -> host CLI, mode sandbox -> docker exec in the single container
-Scheduler (minute ticker) -> executePrompt(channel's agent, job.mode, …, { tier: 'medium' }) -> notify job.channel_id
+Scheduler (minute ticker) -> optional Bash pre-check -> executePrompt(channel's agent, job.mode, …, { tier: 'medium' }) -> notify job.channel_id
 ```
 
 - Each channel (DM and public thread included) has its own `mode` (`admin`/`sandbox`), `agent` (`claude`/`codex`) and session, persisted in `ADMIN_USER_HOME/.claudiscord/sessions.json`. A thread snapshots its parent's mode/agent on first contact but starts a fresh session; a `/fork` thread snapshots its source's mode/agent/`depotPath` and forks its session on the first run (`forkFrom`), so the source is never touched. That first run misses the prompt cache: the system prompt carries the thread name.
@@ -71,6 +71,7 @@ scripts/update-sandbox.sh   apt upgrade inside the container (/upgrade)
 
 - Two SQLite databases, never merged: `<home>/.claudiscord/jobs.db` for admin and sandbox. `job.mode` is the database the job lives in: that is the security boundary. The agent is resolved live from the channel at each run.
 - Schema in `jobs-store.js::SCHEMA` (`STRICT`, since agents insert rows through the CLI). A job is stopped by deleting its row; `remaining` 0 = infinite.
+- Optional `pre_check` runs under the job lock and maintenance gate before the channel FIFO, in the database's environment. Only success with nonblank stdout starts an agent. Skips and check failures leave the job's counters and session untouched.
 - All access through the `sqlite3` CLI, each call starting with `.timeout 5000`. No WAL (sidecar files would change ownership of the sandbox db). `recordJobRun` is one transaction.
 - The minute ticker never replays missed minutes. `reloadJobs()` runs at boot and after every prompt and job (no `fs.watch`).
 - Agent-facing reference: the system prompt holds the prohibitions (no crontab etc.) and a pointer to `<home>/.claudiscord/scheduling.md`; job runs get the doc inline. The file is regenerated from `prompts.js::getSchedulingDoc` (admin at boot, sandbox in `ensureStorage`): edit the source, not the file.

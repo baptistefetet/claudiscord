@@ -164,24 +164,6 @@ step, edited at most every `PROGRESS_EDIT_MS` (2 s).
 
 Effort: low-medium. Value: medium.
 
-## 7. Job pre-check
-
-An optional shell command run before a job's agent, to spend no LLM run on an
-empty check (e.g. "is there a new mail?"). kimaki's `--pre-run`.
-
-- Column `pre_check TEXT` (`user_version` 5), documented in `getSchedulingDoc`.
-- Exit 0: the agent runs, with the command's stdout (bounded) appended to the
-  prompt. Exit 1: occurrence skipped silently. Any other code or a timeout:
-  error notified, so a typo (exit 127) cannot disable a job unnoticed.
-- Runs in the job's environment: host for admin, container for sandbox — never
-  on the host for a sandbox job, whose database the sandbox agent writes.
-- A skip consumes no `remaining` and leaves `last_run` (`skipRecord`): with
-  `remaining = 1` and a check every 5 min, a job says "the mail arrived" once.
-- Runs before the job enters the channel FIFO, with its own short timeout, so
-  it never waits behind a prompt.
-
-Effort: low-medium. Value: high.
-
 ## 8. OpenCode agent (large, later)
 
 A third agent beside Claude and Codex, `/opencode`, with no model selection:
@@ -313,7 +295,7 @@ Reference: [OpenClaw's queued automation behavior](https://docs.openclaw.ai/auto
 
 ## Priorities
 
-Quick tasks first: §7, the contained §4, §5 and §12, and the cheap half of
+Quick tasks first: the contained §4, §5 and §12, and the cheap half of
 §2 (`ack_filler`, policy). Then the webhook (§1) and §3 before more
 channels accumulate a `depotPath`. §6 stays within the progress relay
 (`claude.js`, `codex.js`, `discord.js`). Large projects for later: §2's fast
@@ -324,7 +306,7 @@ backend, §8, §9, §10 (its cheap hardening aside), §11.
 - disclaw — Discord × Claude Code (source of §3–5: working-directory chain,
   fence-aware splitting, reply quoting):
   <https://github.com/six-ddc/disclaw>
-- kimaki — Discord × OpenCode (source of §2's voice findings and §7–§8):
+- kimaki — Discord × OpenCode (source of §2's voice findings and §8):
   <https://kimaki.dev>, <https://github.com/remorses/kimaki>
 - agentes.chat — channel-based agent platform (source of §11: Claude/Codex
   live steering and delivery/read receipts):

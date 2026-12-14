@@ -483,6 +483,12 @@ async function start() {
 	fs.writeFileSync(ADMIN_SCHEDULING_DOC, getSchedulingDoc('admin'));
 	// Also fail-fast when the sqlite3 CLI is missing (spawn ENOENT aborts boot).
 	ensureDb(ADMIN_JOBS_FILE);
+	// Upgrade an existing sandbox before the scheduler loads it. The container
+	// creates a missing database with the sandbox user's ownership.
+	if (config.SANDBOX_HOST_JOBS_FILE && fs.existsSync(config.SANDBOX_HOST_JOBS_FILE)) {
+		try { ensureDb(config.SANDBOX_HOST_JOBS_FILE); }
+		catch (err) { log.warn('Cannot upgrade sandbox jobs:', err.message); }
+	}
 	sessions.load();
 	// After load(), which rebuilds entries in place and must not trigger cleanups.
 	sessions.onSessionCleared(scheduler.handleSessionCleared);

@@ -12,7 +12,6 @@ const REQUIRED_FIELDS = ['id', 'prompt', 'cron', 'channelId'];
 // STRICT rejects mistyped values at insert time — the table is also written
 // by agents through the sqlite3 CLI, outside claudiscord's validation.
 const SCHEMA = `
-PRAGMA user_version = 4;
 CREATE TABLE IF NOT EXISTS jobs (
 	id              TEXT PRIMARY KEY,
 	channel_id      TEXT NOT NULL,
@@ -24,7 +23,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 	created         TEXT,
 	last_run        TEXT,
 	last_session_id TEXT,
-	description     TEXT
+	description     TEXT,
+	pre_check       TEXT
 ) STRICT;
 `;
 
@@ -41,7 +41,8 @@ function fileFor(mode) {
 // .timeout dot-command (unlike PRAGMA busy_timeout) emits no result row,
 // which would corrupt -json output.
 function runSqlite(file, sql, { json = false } = {}) {
-	const args = json ? ['-bail', '-json', file] : ['-bail', file];
+	// The sandbox user owns its database directory. Never follow a replacement link as root.
+	const args = ['-bail', '-nofollow', ...(json ? ['-json'] : []), file];
 	return execFileSync('sqlite3', args, {
 		input: `.timeout 5000\n${sql}`,
 		encoding: 'utf8',
@@ -54,13 +55,17 @@ function sqlLit(value) {
 }
 
 function ensureDb(file) {
-	runSqlite(file, SCHEMA);
+	const columns = runSqlite(file, "SELECT name FROM pragma_table_info('jobs');").trim();
+	if (columns.split('\n').includes('pre_check')) return;
+	const schema = columns ? 'ALTER TABLE jobs ADD COLUMN pre_check TEXT;' : SCHEMA;
+	runSqlite(file, `BEGIN IMMEDIATE;\n${schema}\nPRAGMA user_version = 5;\nCOMMIT;`);
 }
 
 function rowToJob(row) {
 	return {
 		id: row.id,
 		prompt: row.prompt,
+		preCheck: row.pre_check ?? null,
 		cron: row.cron,
 		remaining: row.remaining,
 		// A database predating the column yields undefined here, which reads as
@@ -111,7 +116,7 @@ function loadAllJobs() {
 	const admin = readJobsDb(ADMIN_JOBS_FILE)
 		.filter(j => {
 			if (validateJob(j)) return true;
-			log.warn(`Skipping invalid admin job: ${JSON.stringify(j)?.slice(0, 200)}`);
+			log.warn(`Skipping invalid admin job '${j.id}'`);
 			return false;
 		})
 		.map(j => ({ ...j, mode: 'admin' }));
@@ -119,7 +124,7 @@ function loadAllJobs() {
 		? readJobsDb(SANDBOX_HOST_JOBS_FILE)
 			.filter(j => {
 				if (validateJob(j)) return true;
-				log.warn(`Skipping invalid sandbox job: ${JSON.stringify(j)?.slice(0, 200)}`);
+				log.warn(`Skipping invalid sandbox job '${j.id}'`);
 				return false;
 			})
 			.map(j => ({ ...j, mode: 'sandbox' }))

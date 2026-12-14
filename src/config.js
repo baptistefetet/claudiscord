@@ -76,6 +76,8 @@ const UPGRADE_TIMEOUT_MS = 600_000; // Sandbox apt upgrade
 // `/stop` to end it; a job fires with nobody there, and a stuck one holds its
 // channel's queue and blocks maintenance until someone notices.
 const JOB_TIMEOUT_MS = 3_600_000;
+const PRE_CHECK_TIMEOUT_MS = 15_000;
+const PRE_CHECK_MAX_BYTES = 16 * 1024;
 // How long `/stop` waits for the process to actually exit before answering.
 // Comfortably past KILL_GRACE_MS, since SIGKILL settles it by then.
 const STOP_REPORT_TIMEOUT_MS = 15_000;
@@ -193,5 +195,7 @@ module.exports = {
 	DOCKER_CMD_TIMEOUT,
 	UPGRADE_TIMEOUT_MS,
 	JOB_TIMEOUT_MS,
+	PRE_CHECK_TIMEOUT_MS,
+	PRE_CHECK_MAX_BYTES,
 	STOP_REPORT_TIMEOUT_MS,
 };

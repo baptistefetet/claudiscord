@@ -345,6 +345,18 @@ function sandboxRunMarker() {
 	return { runId, env: ['-e', `${RUN_MARKER}=${runId}`] };
 }
 
+// Only the Docker client runs on the host. Pass the script through stdin and
+// rebuild the environment inside the container, keeping the run marker for cleanup.
+function spawnSandboxCheck(args, { env, ...options }) {
+	ensureContainer();
+	const { runId } = sandboxRunMarker();
+	const vars = Object.entries(env).map(([key, value]) => `${key}=${value}`);
+	return spawnCollect('docker', [
+		'exec', '-i', '-u', 'claude', '-w', SANDBOX_USER_HOME, CONTAINER_NAME,
+		'/usr/bin/env', '-i', ...vars, `${RUN_MARKER}=${runId}`, '/bin/bash', ...args,
+	], { ...options, env: { PATH: process.env.PATH }, killInContainer: signal => killContainerRun(runId, signal) });
+}
+
 function isClaudeAvailableInContainer() {
 	if (!DOCKER_AVAILABLE) return false;
 	try {
@@ -462,6 +474,7 @@ module.exports = {
 	DOCKER_AVAILABLE,
 	ensureImage,
 	ensureContainer,
+	spawnSandboxCheck,
 	isClaudeAvailableInContainer,
 	sandboxClaudeEnv,
 	isCodexAvailableInContainer,

@@ -38,6 +38,8 @@ function spawnCollect(cmd, args, options = {}) {
 		killInContainer = null,
 		detached = false,
 		timeoutMs = 0,
+		maxOutputBytes = 0,
+		logStderr = true,
 		// How `/stop` reports killing this run. A job fires unannounced, so the
 		// defaults must not be the only wording available: someone who started no
 		// prompt would be told their prompt was stopped.
@@ -87,15 +89,11 @@ function spawnCollect(cmd, args, options = {}) {
 			stopLabel,
 			stopNote,
 			settled,
-			cancelled: false,
-			timedOut: false,
-			// `reason` distinguishes the operator's `/stop` from the deadline, so
-			// the caller can tell a decision from a failure.
-			stop(reason = 'user') {
-				if (this.cancelled || exited) return false;
-				this.cancelled = true;
-				this.timedOut = reason === 'timeout';
-				log.info(`Stopping ${label}${this.timedOut ? ' (timeout)' : ''}`);
+			stopCode: null,
+			stop(code = 'CANCELLED') {
+				if (this.stopCode || exited) return false;
+				this.stopCode = code;
+				log.info(`Stopping ${label} (${code})`);
 				signalLocal('SIGTERM');
 				if (killInContainer) killInContainer('TERM');
 				// The escalation is NOT cleared when the local child exits. Killing a
@@ -113,7 +111,7 @@ function spawnCollect(cmd, args, options = {}) {
 		registerRun(cancelKey, run);
 
 		if (timeoutMs > 0) {
-			timeoutTimer = setTimeout(() => run.stop('timeout'), timeoutMs);
+			timeoutTimer = setTimeout(() => run.stop('TIMEOUT'), timeoutMs);
 			timeoutTimer.unref?.();
 		}
 
@@ -121,7 +119,7 @@ function spawnCollect(cmd, args, options = {}) {
 			exited = true;
 			unregisterRun(cancelKey, run);
 			clearTimeout(timeoutTimer);
-			if (!run.cancelled) clearTimeout(killTimer);
+			if (!run.stopCode) clearTimeout(killTimer);
 			markSettled();
 		};
 
@@ -131,6 +129,16 @@ function spawnCollect(cmd, args, options = {}) {
 		child.stdout.setEncoding('utf8');
 		child.stderr.setEncoding('utf8');
 
+		// Limit both streams together, including output during the kill grace period.
+		let outputBytes = 0;
+		const collect = chunk => {
+			if (!maxOutputBytes) return true;
+			outputBytes += Buffer.byteLength(chunk);
+			if (outputBytes <= maxOutputBytes) return true;
+			run.stop('OUTPUT_LIMIT');
+			return false;
+		};
+
 		// A caller's progress line must never take the run down with it.
 		const emitLine = (line) => {
 			try { onLine(line); } catch (err) { log.warn(`${label} onLine failed:`, err.message); }
@@ -138,6 +146,7 @@ function spawnCollect(cmd, args, options = {}) {
 
 		let pending = '';
 		child.stdout.on('data', chunk => {
+			if (!collect(chunk)) return;
 			stdout += chunk;
 			if (!onLine) return;
 			pending += chunk;
@@ -151,16 +160,16 @@ function spawnCollect(cmd, args, options = {}) {
 				if (line.trim()) emitLine(line);
 			}
 		});
-		child.stderr.on('data', chunk => { stderr += chunk; });
+		child.stderr.on('data', chunk => { if (collect(chunk)) stderr += chunk; });
 
 		child.on('close', (code) => {
 			// A last event without its trailing newline is still an event.
 			if (onLine && pending.trim()) emitLine(pending);
 			pending = '';
 			settle();
-			if (stderr) log.warn(`${label} stderr:`, stderr.slice(0, 500));
-			if (run.cancelled) {
-				const code = run.timedOut ? 'TIMEOUT' : 'CANCELLED';
+			if (logStderr && stderr) log.warn(`${label} stderr:`, stderr.slice(0, 500));
+			if (run.stopCode) {
+				const code = run.stopCode;
 				reject(Object.assign(new Error(code), { code, stdout, stderr }));
 				return;
 			}

@@ -104,6 +104,8 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 
 **Jobs** run in a fresh session by default, and are limited to 1 h per run. A follow-up ("in an hour, check again") runs inside the channel's conversation instead, and is deleted if that conversation is reset (so jobs created by voice are always isolated). A job always runs in the environment of the channel that created it.
 
+Ask for a **Bash pre-check** to run the agent only when there is something to process. The script runs with the job's permissions at each scheduled time. Blank output skips the turn, successful nonblank output goes to the agent, and failures alert the channel. Only agent runs count toward the job's run limit. `/jobs` marks jobs with a pre-check.
+
 **Voice assistant** needs the host Codex ChatGPT login (`/codex` + `/login` in an admin channel). It relies on an undocumented endpoint that may break.
 
 ## Configuration (`.env`)
