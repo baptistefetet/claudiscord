@@ -296,6 +296,21 @@ temporary files agents move there to attach them pile up until removed by hand.
 
 Effort: low. Value: low.
 
+## 13. Revalidate queued scheduled runs before start (later)
+
+A scheduled occurrence can wait in the channel FIFO after its job is deleted
+or rescheduled. At the head of the queue, re-read the job from the original
+mode's SQLite database and confirm that the queued occurrence is still current.
+If the job was deleted or rescheduled (including replacement under the same ID),
+skip the old occurrence silently: do not start an agent, post a result or error,
+or consume a remaining run. Leave already-started runs and `/stop` unchanged.
+
+Test with a blocked channel: queue a job, then delete or reschedule it before
+releasing the queue. The old occurrence must not run or affect the new schedule;
+an unchanged queued job must still run once.
+
+Reference: [OpenClaw's queued automation behavior](https://docs.openclaw.ai/automation/cron-jobs/troubleshooting#automations-not-firing).
+
 ## Priorities
 
 Quick tasks first: §7, the contained §4, §5 and §12, and the cheap half of
