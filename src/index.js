@@ -9,7 +9,7 @@ const sessions = require('./sessions');
 const { ensureImage, DOCKER_AVAILABLE } = require('./container');
 const { executePrompt } = require('./executor');
 const { isBusy } = require('./queue');
-const { createClient, login, sendVoiceTranscript, sendChunked, startTypingIndicator, startProgressReporter, resolveChannelName } = require('./discord');
+const { createClient, login, splitMessage, sendChunked, startTypingIndicator, startProgressReporter, resolveChannelName } = require('./discord');
 const { handleCommand, dispatchSlashCommand, getRegisteredCommands, setPromptRunner } = require('./commands');
 const { transcribeVoiceMessage } = require('./stt');
 const { leaveVoice, handleVoiceStateUpdate, scanAutojoinOnBoot } = require('./voice');
@@ -78,7 +78,12 @@ client.on(Events.MessageCreate, async message => {
 				lexicon: readLexicon(sessions.getMode(channel.id)),
 			})).trim();
 			if (!prompt) return;
-			await sendVoiceTranscript(channel, prompt).catch(() => {});
+			const spacer = '\n\u200B'; // Keep a blank line before the reply.
+			const chunks = splitMessage(`🎙️ ${prompt}`, config.DISCORD_MAX_MSG_LENGTH - spacer.length);
+			chunks[chunks.length - 1] += spacer;
+			for (const chunk of chunks) {
+				try { await channel.send(chunk); } catch { break; }
+			}
 		} catch (err) {
 			log.error('STT failed:', err.message);
 			await message.channel.send(`Transcription failed: ${err.message?.slice(0, 200) || 'unknown'}`).catch(() => {});

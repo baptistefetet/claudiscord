@@ -60,14 +60,6 @@ function splitMessage(text, maxLength = DISCORD_MAX_MSG_LENGTH) {
 	return chunks;
 }
 
-async function sendVoiceTranscript(channel, text) {
-	// Keep a blank line before the reply even if trailing whitespace is trimmed.
-	const spacer = '\n\u200B';
-	const chunks = splitMessage(`🎙️ ${text}`, DISCORD_MAX_MSG_LENGTH - spacer.length);
-	chunks[chunks.length - 1] += spacer;
-	for (const chunk of chunks) await channel.send(chunk);
-}
-
 /**
  * Send `text` to a channel object, transparently splitting it to stay under
  * Discord's per-message limit (1900 leaves a margin below the 2000 hard cap).
@@ -191,4 +183,4 @@ function startTypingIndicator(channel) {
 	return () => clearInterval(interval);
 }
 
-module.exports = { createClient, getClient, login, sendVoiceTranscript, sendChunked, sendToChannel, startTypingIndicator, startProgressReporter, resolveChannelName };
+module.exports = { createClient, getClient, login, splitMessage, sendChunked, sendToChannel, startTypingIndicator, startProgressReporter, resolveChannelName };
