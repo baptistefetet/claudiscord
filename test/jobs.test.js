@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { existsSync, readFileSync, rmSync } = require('node:fs');
+const { readFileSync, rmSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { compileFunction } = require('node:vm');
 const queue = require('../src/queue');
@@ -24,6 +24,7 @@ function setup(t, spawnSandboxScript) {
 	const config = {
 		ADMIN_JOBS_FILE: file, ADMIN_USER_HOME: home, SANDBOX_USER_HOME: '/home/claude',
 		SANDBOX_HOST_JOBS_FILE: sandboxFile,
+		ADMIN_SESSIONS_FILE: home + '/sessions.json', VALID_AGENTS: ['codex'], CHANNEL_DEFAULT_AGENT: 'codex',
 		JOB_SCRIPT_TIMEOUT_MS: 500, JOB_SCRIPT_MAX_BYTES: 256, KILL_GRACE_MS: 50,
 	};
 	const runs = [];
@@ -33,7 +34,6 @@ function setup(t, spawnSandboxScript) {
 		'./config': config,
 		'./logger': { info() {}, warn() {}, error() {} },
 		'./container': { spawnSandboxScript },
-		'./sessions': { getAgent: () => 'codex' },
 		'./prompts': { getSystemPrompt: () => 'system' },
 		'./executor': {
 			async executePrompt(agent, mode, prompt, options) {
@@ -53,43 +53,35 @@ function setup(t, spawnSandboxScript) {
 		},
 	};
 	const store = load('jobs-store', stubs);
-	store.ensureJobDatabases();
+	store.ensureDb(file);
+	const sessions = load('sessions', stubs);
+	stubs['./sessions'] = sessions;
 	stubs['./jobs-store'] = store;
 	stubs['./spawn'] = load('spawn', stubs);
-	const run = load('scheduler', stubs, 'executeJob');
+	const { run, handleSessionCleared } = load('scheduler', stubs, '{ run: executeJob, ...module.exports }');
+	sessions.onSessionCleared(handleSessionCleared);
 	const sql = (query, db = file) => execFileSync('sqlite3', ['-bail', db, '.timeout 5000', query], { encoding: 'utf8' }).trim();
 	const job = { id: 'test', channelId: '123', prompt: 'Read', mode: 'admin', isolated: true };
-	return { file, sandboxFile, store, sql, run, job, runs, messages, deliveries };
+	return { file, sandboxFile, store, sessions, sql, run, job, runs, messages, deliveries };
 }
 
-test('startup migrates both job databases in place and can run again', t => {
-	const { file, sandboxFile, store, sql } = setup(t);
-	assert.equal(existsSync(sandboxFile), false);
+test('a session reset lists only the jobs it deleted across both databases', t => {
+	const { sandboxFile, store, sessions, sql, messages, deliveries } = setup(t);
 	store.ensureDb(sandboxFile);
-	for (const db of [file, sandboxFile]) {
-		sql(`ALTER TABLE jobs RENAME COLUMN script TO pre_check;
-			PRAGMA user_version = 5;
-			INSERT INTO jobs (id, channel_id, prompt, cron, pre_check, isolated, remaining, description, last_session_id)
-			VALUES ('same', '123', 'Read', '* * * * *', 'echo one\necho two', 0, 3, '#42', 'old');`, db);
-	}
-	// Unmigrated databases cannot run their prompts without the checks.
-	assert.deepEqual(store.loadAllJobs(), []);
-	store.ensureJobDatabases();
-	store.ensureJobDatabases();
-	for (const db of [file, sandboxFile]) {
-		assert.equal(sql('PRAGMA user_version', db), '6');
-		assert.equal(sql("SELECT name FROM pragma_table_info('jobs') WHERE name IN ('script','pre_check')", db), 'script');
-	}
-	const jobs = store.loadAllJobs();
-	assert.deepEqual(jobs.map(j => j.mode), ['admin', 'sandbox']);
-	for (const job of jobs) {
-		assert.equal(job.script, 'echo one\necho two');
-		assert.equal(job.prompt, 'Read');
-		assert.equal(job.description, '#42');
-		assert.equal(job.isolated, false);
-		assert.equal(job.remaining, 3);
-		assert.equal(job.lastSessionId, 'old');
-	}
+	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, isolated) VALUES
+		('follow-up', '123', 'Read', '* * * * *', 0),
+		('monitor', '123', 'Check', '* * * * *', 1);`);
+	sql(`INSERT INTO jobs (id, channel_id, prompt, script, cron, isolated) VALUES
+		('watch', '123', '', 'echo ok', '* * * * *', 0),
+		('other', '456', 'Read', NULL, '* * * * *', 0);`, sandboxFile);
+	sessions.setSessionId('123', 'active');
+	sessions.clearChannel('123');
+	assert.deepEqual(store.loadAllJobs().map(job => job.id), ['monitor', 'other']);
+	assert.deepEqual(deliveries.map(d => d.id), ['123']);
+	assert.match(messages[0], /2 non-isolated job.*deleted.*session reset.*`follow-up`, `watch`/);
+	sessions.setSessionId('123', 'next');
+	sessions.clearChannel('123');
+	assert.equal(messages.length, 1);
 });
 
 test('blank output leaves a one-shot pending until a check returns data', async t => {

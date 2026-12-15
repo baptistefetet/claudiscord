@@ -102,7 +102,7 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 | `/restart` | Admin: restart the service |
 | `!<command>` | Shell command on the host or in the container |
 
-**Jobs** run in the environment of the channel that created them. Independent jobs survive a conversation reset. Jobs tied to the conversation end with it, even if recurring. Voice-created jobs are always isolated.
+**Jobs** run in the environment of the channel that created them. When you reset a session, Claudiscord deletes the jobs tied to that conversation, including recurring ones, then posts their count and IDs in the channel. Isolated jobs survive the reset. Voice-created jobs are always isolated.
 
 - **Prompt only** runs the agent at each scheduled time, in a fresh session by default.
 - **Script only** sends successful Bash output straight to the channel without using an agent. Blank output stays silent. Every attempt counts toward the run limit.

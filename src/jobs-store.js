@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 	description     TEXT,
 	script          TEXT
 ) STRICT;
+PRAGMA user_version = 6;
 `;
 
 function fileFor(mode) {
@@ -56,19 +57,7 @@ function sqlLit(value) {
 }
 
 function ensureDb(file) {
-	const columns = runSqlite(file, "SELECT name FROM pragma_table_info('jobs');").trim();
-	if (columns.split('\n').includes('script')) return;
-	const schema = columns ? 'ALTER TABLE jobs RENAME COLUMN pre_check TO script;' : SCHEMA;
-	runSqlite(file, `BEGIN IMMEDIATE;\n${schema}\nPRAGMA user_version = 6;\nCOMMIT;`);
-}
-
-function ensureJobDatabases() {
-	ensureDb(ADMIN_JOBS_FILE);
-	// Only the sandbox storage setup may create a missing sandbox database.
-	if (SANDBOX_HOST_JOBS_FILE && fs.existsSync(SANDBOX_HOST_JOBS_FILE)) {
-		try { ensureDb(SANDBOX_HOST_JOBS_FILE); }
-		catch (err) { log.error('Cannot upgrade sandbox jobs:', err.message); }
-	}
+	runSqlite(file, SCHEMA);
 }
 
 function rowToJob(row) {
@@ -94,7 +83,6 @@ function readJobsDb(file) {
 	if (!fs.existsSync(file)) return [];
 	try {
 		// sqlite3 -json prints nothing at all for an empty result set.
-		// Require the script column so a failed migration cannot bypass a pre-check.
 		const out = runSqlite(file, `SELECT id, channel_id, channel_name, prompt, script, cron,
 			remaining, isolated, created, last_run, last_session_id, description FROM jobs;`, { json: true });
 		const rows = out.trim() ? JSON.parse(out) : [];
@@ -224,4 +212,4 @@ COMMIT;
 	return removed;
 }
 
-module.exports = { loadAllJobs, jobKey, recordJobRun, deleteJob, deleteNonIsolatedJobs, ensureDb, ensureJobDatabases };
+module.exports = { loadAllJobs, jobKey, recordJobRun, deleteJob, deleteNonIsolatedJobs, ensureDb };

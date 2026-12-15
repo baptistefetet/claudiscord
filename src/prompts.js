@@ -153,7 +153,8 @@ complete reference; the channel ID and name it asks for are in your instructions
 - isolated: 1 (default) = a fresh session per agent run. 0 = tied to the channel's conversation.
   Default to isolated jobs for independent tasks that should survive a session reset
   (monitoring, bookings, reminders). Use non-isolated jobs when their purpose ends with
-  the conversation, even if recurring. They are automatically deleted when the session is reset.
+  the conversation, even if recurring. When the user resets the session, Claudiscord deletes
+  these jobs and then posts their count and IDs in the channel.
 - channel_id: REQUIRED — the channel ID shown in your instructions, where notifications are sent
 - channel_name: REQUIRED — the channel name shown in your instructions
 - description: free text
