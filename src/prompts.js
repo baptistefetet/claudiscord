@@ -150,10 +150,10 @@ complete reference; the channel ID and name it asks for are in your instructions
 - cron: standard cron expression, timezone Europe/Paris
 - remaining: executions left. 0 = infinite (recurring); >0 is decremented after each run and
   the job is auto-removed at 0; use 1 for a one-shot
-- isolated: 1 (default) = each run gets a fresh session. 0 = the run happens inside this
-  channel's ongoing conversation, so its result can be replied to; use it for short
-  follow-ups ("check X in 5 min"). If that conversation has been reset before the job
-  fires, the job is deleted instead of run — keep 1 for anything recurring or long-lived.
+- isolated: 1 (default) = a fresh session per run. 0 = the channel's ongoing conversation.
+  Default to isolated jobs for independent tasks that should survive a session reset
+  (monitoring, bookings, reminders). Use non-isolated jobs when their purpose ends with
+  the conversation, even if recurring. They are automatically deleted when the session is reset.
 - channel_id: REQUIRED — the channel ID shown in your instructions, where notifications are sent
 - channel_name: REQUIRED — the channel name shown in your instructions
 - description: free text
