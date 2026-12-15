@@ -62,8 +62,8 @@ function formatJobBlock(job) {
 	];
 	// Shown only for the exceptions, so the common case stays compact.
 	if (job.remaining > 0) lines.splice(3, 0, `🔁 Runs: ${job.remaining} left`);
-	if (!job.isolated) lines.push('🧵 Session: channel conversation');
-	if (job.preCheck != null) lines.push('🔎 Pre-check: enabled');
+	if (!job.isolated) lines.push(job.prompt ? '🧵 Session: channel conversation' : '🧵 Ends with conversation');
+	if (job.script) lines.push(job.prompt ? '🔎 Pre-check: enabled' : '⚙️ Script only');
 	if (job.description) {
 		let d = String(job.description).replace(/\s+/g, ' ').trim();
 		if (d.length > 150) d = d.slice(0, 149) + '…';

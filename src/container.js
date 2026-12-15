@@ -346,7 +346,7 @@ function sandboxRunMarker() {
 }
 
 // Rebuild the environment inside the container, keeping the run marker for cleanup.
-function spawnSandboxCheck(args, { env, ...options }) {
+function spawnSandboxScript(args, { env, ...options }) {
 	ensureContainer();
 	const { runId } = sandboxRunMarker();
 	const vars = Object.entries(env).map(([key, value]) => `${key}=${value}`);
@@ -473,7 +473,7 @@ module.exports = {
 	DOCKER_AVAILABLE,
 	ensureImage,
 	ensureContainer,
-	spawnSandboxCheck,
+	spawnSandboxScript,
 	isClaudeAvailableInContainer,
 	sandboxClaudeEnv,
 	isCodexAvailableInContainer,

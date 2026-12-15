@@ -91,9 +91,9 @@ async function sendChunked(channel, text, options, files = []) {
  * Same as sendChunked, but resolves the channel by id first (used where only an
  * id is known, e.g. scheduled-job notifications).
  */
-async function sendToChannel(channelId, message, files) {
+async function sendToChannel(channelId, message, files, options) {
 	const channel = await client.channels.fetch(channelId);
-	await sendChunked(channel, message, undefined, files);
+	await sendChunked(channel, message, options, files);
 }
 
 /**

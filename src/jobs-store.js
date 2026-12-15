@@ -24,9 +24,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 	last_run        TEXT,
 	last_session_id TEXT,
 	description     TEXT,
-	pre_check       TEXT
+	script          TEXT
 ) STRICT;
-PRAGMA user_version = 5;
 `;
 
 function fileFor(mode) {
@@ -46,6 +45,7 @@ function runSqlite(file, sql, { json = false } = {}) {
 	const args = ['-bail', '-nofollow', ...(json ? ['-json'] : []), file];
 	return execFileSync('sqlite3', args, {
 		input: `.timeout 5000\n${sql}`,
+		stdio: 'pipe',
 		encoding: 'utf8',
 	});
 }
@@ -56,18 +56,28 @@ function sqlLit(value) {
 }
 
 function ensureDb(file) {
-	runSqlite(file, SCHEMA);
+	const columns = runSqlite(file, "SELECT name FROM pragma_table_info('jobs');").trim();
+	if (columns.split('\n').includes('script')) return;
+	const schema = columns ? 'ALTER TABLE jobs RENAME COLUMN pre_check TO script;' : SCHEMA;
+	runSqlite(file, `BEGIN IMMEDIATE;\n${schema}\nPRAGMA user_version = 6;\nCOMMIT;`);
+}
+
+function ensureJobDatabases() {
+	ensureDb(ADMIN_JOBS_FILE);
+	// Only the sandbox storage setup may create a missing sandbox database.
+	if (SANDBOX_HOST_JOBS_FILE && fs.existsSync(SANDBOX_HOST_JOBS_FILE)) {
+		try { ensureDb(SANDBOX_HOST_JOBS_FILE); }
+		catch (err) { log.error('Cannot upgrade sandbox jobs:', err.message); }
+	}
 }
 
 function rowToJob(row) {
 	return {
 		id: row.id,
-		prompt: row.prompt,
-		preCheck: row.pre_check?.trim() ? row.pre_check : null,
+		prompt: row.prompt?.trim() === '' ? '' : row.prompt,
+		script: row.script?.trim() ? row.script : null,
 		cron: row.cron,
 		remaining: row.remaining,
-		// A database predating the column yields undefined here, which reads as
-		// isolated — the behaviour every job had before it existed.
 		isolated: row.isolated !== 0,
 		channelId: row.channel_id,
 		channelName: row.channel_name,
@@ -84,7 +94,9 @@ function readJobsDb(file) {
 	if (!fs.existsSync(file)) return [];
 	try {
 		// sqlite3 -json prints nothing at all for an empty result set.
-		const out = runSqlite(file, 'SELECT * FROM jobs;', { json: true });
+		// Require the script column so a failed migration cannot bypass a pre-check.
+		const out = runSqlite(file, `SELECT id, channel_id, channel_name, prompt, script, cron,
+			remaining, isolated, created, last_run, last_session_id, description FROM jobs;`, { json: true });
 		const rows = out.trim() ? JSON.parse(out) : [];
 		return rows.map(rowToJob);
 	} catch (err) {
@@ -99,7 +111,7 @@ function validateJob(job) {
 		if (job[field] === undefined || job[field] === null) return false;
 	}
 	if (typeof job.id !== 'string' || !job.id) return false;
-	if (typeof job.prompt !== 'string' || !job.prompt) return false;
+	if (typeof job.prompt !== 'string' || (!job.prompt && !job.script)) return false;
 	if (typeof job.cron !== 'string' || !cron.validate(job.cron)) return false;
 	if (typeof job.channelId !== 'string' || !job.channelId) return false;
 	return true;
@@ -147,7 +159,7 @@ function recordJobRun(job, { channelName = null, lastSessionId = null } = {}) {
 	// Diagnostic only: UUID of the agent session for this run (Claude/Codex
 	// transcript on disk), never resumed from here. An isolated job allocates a
 	// fresh one each run; a non-isolated one reports the channel's own session.
-	if (lastSessionId) sets.push(`last_session_id = ${sqlLit(lastSessionId)}`);
+	if (lastSessionId || !job.prompt) sets.push(`last_session_id = ${sqlLit(lastSessionId)}`);
 
 	// changes() inside the DELETE's WHERE still reports the decrement UPDATE
 	// (it only refreshes once the DELETE completes), so an infinite job
@@ -212,4 +224,4 @@ COMMIT;
 	return removed;
 }
 
-module.exports = { loadAllJobs, jobKey, recordJobRun, deleteJob, deleteNonIsolatedJobs, ensureDb };
+module.exports = { loadAllJobs, jobKey, recordJobRun, deleteJob, deleteNonIsolatedJobs, ensureDb, ensureJobDatabases };

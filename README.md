@@ -102,9 +102,13 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 | `/restart` | Admin: restart the service |
 | `!<command>` | Shell command on the host or in the container |
 
-**Jobs** run in a fresh session by default, and are limited to 1 h per run. A follow-up ("in an hour, check again") runs inside the channel's conversation instead, and is deleted if that conversation is reset (so jobs created by voice are always isolated). A job always runs in the environment of the channel that created it.
+**Jobs** run in the environment of the channel that created them. Independent jobs survive a conversation reset. Jobs tied to the conversation end with it, even if recurring. Voice-created jobs are always isolated.
 
-Ask for a **Bash pre-check** to run the agent only when there is something to process. A blank script disables the check. A configured script runs with the job's permissions at each scheduled time. Blank output skips the turn, successful nonblank output goes to the agent, and failures alert the channel. Only agent runs count toward the job's run limit. `/jobs` marks jobs with a pre-check.
+- **Prompt only** runs the agent at each scheduled time, in a fresh session by default.
+- **Script only** sends successful Bash output straight to the channel without using an agent. Blank output stays silent. Every attempt counts toward the run limit.
+- With **both a script and a prompt**, Bash runs first as a pre-check. Only successful, nonblank output starts the agent and counts toward the run limit.
+
+Scripts have a 15 s timeout and a 16 KiB combined output limit. Agent runs have a 1 h timeout. Failures alert the channel. `/jobs` distinguishes standalone scripts from pre-checks.
 
 **Voice assistant** needs the host Codex ChatGPT login (`/codex` + `/login` in an admin channel). It relies on an undocumented endpoint that may break.
 
