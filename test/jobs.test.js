@@ -26,7 +26,7 @@ function setup(t, spawnSandboxScript) {
 	const sandboxFile = home + '/sandbox/.claudiscord/jobs.db';
 	const config = {
 		ADMIN_JOBS_FILE: file, ADMIN_USER_HOME: home, SANDBOX_USER_HOME: '/home/claude',
-		SANDBOX_HOST_JOBS_FILE: sandboxFile, SANDBOX_JOBS_FILE: '/home/claude/.claudiscord/jobs.db',
+		SANDBOX_HOST_JOBS_FILE: sandboxFile,
 		STATE_DIR: '.claudiscord', JOB_SCRIPTS_DIR: 'scripts',
 		ADMIN_SESSIONS_FILE: home + '/sessions.json', VALID_AGENTS: ['codex'], CHANNEL_DEFAULT_AGENT: 'codex',
 		JOB_SCRIPT_TIMEOUT_MS: 500, JOB_SCRIPT_MAX_BYTES: 256, KILL_GRACE_MS: 50,
@@ -103,44 +103,26 @@ test('a session reset removes only the matching jobs and their scripts across bo
 	assert.equal(messages.length, 1);
 });
 
-test('upgrading preserves existing jobs and cleanup survives a restart', t => {
-	const { file, scripts, sql, store } = setup(t);
-	sql(`DROP TRIGGER queue_script_cleanup;
-		DROP TRIGGER keep_reused_scripts;
-		DROP TRIGGER check_script_insert;
-		DROP TRIGGER check_script_update;
-		DROP TABLE deleted_jobs;
-		PRAGMA user_version = 6;
-		INSERT INTO jobs (id, channel_id, prompt, cron, script)
-		VALUES ('check', '123', 'Read', '* * * * *', 'bash -eo pipefail "${scripts}/check.sh"');`);
+test('a restart preserves jobs and pending script cleanup', t => {
+	const { file, scripts, sql, store, script } = setup(t);
+	script('echo ok', 'check');
+	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, script)
+		VALUES ('check', '123', 'Read', '* * * * *', 'scripts/check.sh');`);
 	store.ensureDb(file);
-	assert.equal(sql('PRAGMA user_version'), '8');
 	assert.equal(store.loadAllJobs()[0].script, 'scripts/check.sh');
-	writeFileSync(scripts + '/check.sh', '');
+	assert.ok(existsSync(scripts + '/check.sh'));
 	sql("DELETE FROM jobs WHERE id = 'check'");
 	store.ensureDb(file);
 	assert.deepEqual(store.loadAllJobs(), []);
 	assert.equal(existsSync(scripts + '/check.sh'), false);
 });
 
-test('startup converts exact file launchers in each environment and skips unrecognized commands', t => {
-	const { file, sandboxFile, scripts, sql, store } = setup(t);
-	store.ensureDb(sandboxFile);
-	for (const db of [file, sandboxFile]) {
-		const dir = db === file ? scripts : '/home/claude/.claudiscord/scripts';
-		sql(`DROP TRIGGER check_script_insert;
-			DROP TRIGGER check_script_update;
-			PRAGMA user_version = 7;
-			INSERT INTO jobs (id, channel_id, prompt, cron, script) VALUES
-				('watch', '123', 'Read', '* * * * *', 'node ${dir}/watch.mjs'),
-				('args', '123', 'Read', '* * * * *', 'node ${dir}/args.mjs reply'),
-				('inline', '123', 'Read', '* * * * *', 'echo ok');`, db);
-		store.ensureDb(db);
-		store.ensureDb(db);
-		assert.equal(sql("SELECT script FROM jobs WHERE id='watch'", db), 'scripts/watch.mjs');
-		assert.equal(sql("SELECT script FROM jobs WHERE id='inline'", db), 'echo ok');
-	}
-	assert.deepEqual(store.loadAllJobs().map(j => j.mode + ':' + j.id), ['admin:watch', 'sandbox:watch']);
+test('loading an invalid script never turns a conditional job into an unconditional prompt', t => {
+	const { sql, store } = setup(t);
+	sql(`DROP TRIGGER check_script_insert;
+		INSERT INTO jobs (id, channel_id, prompt, cron, script)
+		VALUES ('watch', '123', 'Read', '* * * * *', 'scripts/other.sh');`);
+	assert.deepEqual(store.loadAllJobs(), []);
 });
 
 test('SQLite only accepts a relative script path owned by this job', t => {

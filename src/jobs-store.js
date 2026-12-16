@@ -5,7 +5,6 @@ const cron = require('node-cron');
 const {
 	ADMIN_JOBS_FILE,
 	SANDBOX_HOST_JOBS_FILE,
-	SANDBOX_JOBS_FILE,
 	JOB_SCRIPTS_DIR,
 } = require('./config');
 const log = require('./logger');
@@ -61,6 +60,10 @@ END;
 CREATE TRIGGER IF NOT EXISTS keep_reused_scripts AFTER INSERT ON jobs BEGIN
 	DELETE FROM deleted_jobs WHERE id = NEW.id;
 END;
+${scriptGuard('check_script_insert', 'INSERT')}
+${scriptGuard('check_script_update', 'UPDATE OF id, script')}
+PRAGMA user_version = 8;
+COMMIT;
 `;
 
 function fileFor(mode) {
@@ -91,20 +94,7 @@ function sqlLit(value) {
 }
 
 function ensureDb(file) {
-	// Convert only exact launchers of a job's own file. Never parse arbitrary shell
-	// code or drop a check, which would turn its prompt into an unconditional run.
-	const dir = path.join(path.dirname(file === SANDBOX_HOST_JOBS_FILE ? SANDBOX_JOBS_FILE : file), JOB_SCRIPTS_DIR);
-	const runners = Object.entries(SCRIPT_RUNNERS).map(([ext, argv]) => `('${argv.join(' ')}', '.${ext}')`);
-	runSqlite(file, `${SCHEMA}
-		WITH runners(cmd, ext) AS (VALUES ${runners.join(', ')})
-		UPDATE jobs SET script = '${JOB_SCRIPTS_DIR}/' || id || ext FROM runners
-		WHERE (SELECT user_version FROM pragma_user_version) < 8
-		  AND script IN (cmd || ' ' || ${sqlLit(dir + '/')} || id || ext,
-		                 cmd || ' "' || ${sqlLit(dir + '/')} || id || ext || '"');
-		${scriptGuard('check_script_insert', 'INSERT')}
-		${scriptGuard('check_script_update', 'UPDATE OF id, script')}
-		PRAGMA user_version = 8;
-		COMMIT;`);
+	runSqlite(file, SCHEMA);
 }
 
 // The sandbox controls both directory names. Pin each directory without following
