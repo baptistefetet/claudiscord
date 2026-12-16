@@ -482,8 +482,13 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 async function start() {
-	fs.mkdirSync(path.join(ADMIN_USER_HOME, STATE_DIR), { recursive: true });
+	fs.mkdirSync(path.join(ADMIN_USER_HOME, STATE_DIR, config.JOB_SCRIPTS_DIR), { recursive: true, mode: 0o700 });
 	ensureDb(ADMIN_JOBS_FILE);
+	// Existing sandbox jobs can run or be deleted before the first container operation.
+	if (config.SANDBOX_HOST_JOBS_FILE && fs.existsSync(config.SANDBOX_HOST_JOBS_FILE)) {
+		try { ensureDb(config.SANDBOX_HOST_JOBS_FILE); }
+		catch (err) { log.warn('Failed to prepare sandbox jobs:', err.message); }
+	}
 	// Regenerated, not seeded: the file is versioned with the code, so a local edit
 	// is overwritten here. The sandbox copy is written by container.js.
 	fs.writeFileSync(ADMIN_SCHEDULING_DOC, getSchedulingDoc('admin'));

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { readFileSync, rmSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { compileFunction } = require('node:vm');
 const queue = require('../src/queue');
@@ -19,11 +19,15 @@ function load(name, stubs, result = 'module.exports') {
 function setup(t, spawnSandboxScript) {
 	const home = execFileSync('mktemp', ['-d', '/tmp/claudiscord-jobs.XXXXXXXX'], { encoding: 'utf8' }).trim();
 	t.after(() => rmSync(home, { recursive: true, force: true }));
-	const file = home + '/jobs.db';
-	const sandboxFile = home + '/sandbox.db';
+	const scripts = home + '/.claudiscord/scripts';
+	const sandboxScripts = home + '/sandbox/.claudiscord/scripts';
+	for (const dir of [scripts, sandboxScripts]) mkdirSync(dir, { recursive: true });
+	const file = home + '/.claudiscord/jobs.db';
+	const sandboxFile = home + '/sandbox/.claudiscord/jobs.db';
 	const config = {
 		ADMIN_JOBS_FILE: file, ADMIN_USER_HOME: home, SANDBOX_USER_HOME: '/home/claude',
 		SANDBOX_HOST_JOBS_FILE: sandboxFile,
+		JOB_SCRIPTS_DIR: 'scripts',
 		ADMIN_SESSIONS_FILE: home + '/sessions.json', VALID_AGENTS: ['codex'], CHANNEL_DEFAULT_AGENT: 'codex',
 		JOB_SCRIPT_TIMEOUT_MS: 500, JOB_SCRIPT_MAX_BYTES: 256, KILL_GRACE_MS: 50,
 	};
@@ -58,15 +62,15 @@ function setup(t, spawnSandboxScript) {
 	stubs['./sessions'] = sessions;
 	stubs['./jobs-store'] = store;
 	stubs['./spawn'] = load('spawn', stubs);
-	const { run, handleSessionCleared } = load('scheduler', stubs, '{ run: executeJob, ...module.exports }');
+	const { run, reloadJobs, handleSessionCleared } = load('scheduler', stubs, '{ run: executeJob, ...module.exports }');
 	sessions.onSessionCleared(handleSessionCleared);
 	const sql = (query, db = file) => execFileSync('sqlite3', ['-bail', db, '.timeout 5000', query], { encoding: 'utf8' }).trim();
 	const job = { id: 'test', channelId: '123', prompt: 'Read', mode: 'admin', isolated: true };
-	return { file, sandboxFile, store, sessions, sql, run, job, runs, messages, deliveries };
+	return { file, sandboxFile, scripts, sandboxScripts, store, sessions, sql, run, reloadJobs, job, runs, messages, deliveries };
 }
 
-test('a session reset lists only the jobs it deleted across both databases', t => {
-	const { sandboxFile, store, sessions, sql, messages, deliveries } = setup(t);
+test('a session reset removes only the matching jobs and their scripts across both databases', t => {
+	const { sandboxFile, scripts, sandboxScripts, store, sessions, sql, messages, deliveries } = setup(t);
 	store.ensureDb(sandboxFile);
 	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, isolated) VALUES
 		('follow-up', '123', 'Read', '* * * * *', 0),
@@ -74,8 +78,17 @@ test('a session reset lists only the jobs it deleted across both databases', t =
 	sql(`INSERT INTO jobs (id, channel_id, prompt, script, cron, isolated) VALUES
 		('watch', '123', '', 'echo ok', '* * * * *', 0),
 		('other', '456', 'Read', NULL, '* * * * *', 0);`, sandboxFile);
+	for (const dir of [scripts, sandboxScripts]) {
+		for (const name of ['follow-up.sh', 'watch.mjs', 'monitor.py', 'other.sh']) writeFileSync(dir + '/' + name, '');
+	}
 	sessions.setSessionId('123', 'active');
 	sessions.clearChannel('123');
+	assert.equal(existsSync(scripts + '/follow-up.sh'), false);
+	assert.equal(existsSync(sandboxScripts + '/watch.mjs'), false);
+	assert.ok(existsSync(scripts + '/watch.mjs'));
+	assert.ok(existsSync(sandboxScripts + '/follow-up.sh'));
+	assert.ok(existsSync(scripts + '/monitor.py'));
+	assert.ok(existsSync(sandboxScripts + '/other.sh'));
 	assert.deepEqual(store.loadAllJobs().map(job => job.id), ['monitor', 'other']);
 	assert.deepEqual(deliveries.map(d => d.id), ['123']);
 	assert.match(messages[0], /2 non-isolated job.*deleted.*session reset.*`follow-up`, `watch`/);
@@ -84,28 +97,91 @@ test('a session reset lists only the jobs it deleted across both databases', t =
 	assert.equal(messages.length, 1);
 });
 
+test('upgrading preserves existing jobs and cleanup survives a restart', t => {
+	const { file, scripts, sql, store } = setup(t);
+	sql(`DROP TRIGGER queue_script_cleanup;
+		DROP TRIGGER keep_reused_scripts;
+		DROP TABLE deleted_jobs;
+		PRAGMA user_version = 6;
+		INSERT INTO jobs (id, channel_id, prompt, cron, script)
+		VALUES ('check', '123', 'Read', '* * * * *', 'echo ok');`);
+	store.ensureDb(file);
+	assert.equal(sql('PRAGMA user_version'), '7');
+	assert.equal(store.loadAllJobs()[0].script, 'echo ok');
+	writeFileSync(scripts + '/check.sh', '');
+	sql("DELETE FROM jobs WHERE id = 'check'");
+	store.ensureDb(file);
+	assert.deepEqual(store.loadAllJobs(), []);
+	assert.equal(existsSync(scripts + '/check.sh'), false);
+});
+
+test('a reload cleans up committed SQL deletes, preserving other files and reused IDs', t => {
+	const { sql, scripts, reloadJobs } = setup(t);
+	sql(`INSERT INTO jobs (id, channel_id, prompt, cron) VALUES
+		('task', '123', 'Run', '* * * * *'), ('retained', '123', 'Run', '* * * * *');`);
+	for (const name of ['task.sh', 'task.mjs', 'task.extra.sh', 'task-2.sh', 'retained.sh']) {
+		writeFileSync(scripts + '/' + name, '');
+	}
+	sql('BEGIN IMMEDIATE; DELETE FROM jobs; ROLLBACK;');
+	reloadJobs();
+	assert.ok(existsSync(scripts + '/task.sh'));
+	sql(`BEGIN IMMEDIATE;
+		DELETE FROM jobs;
+		INSERT INTO jobs (id, channel_id, prompt, cron) VALUES ('retained', '456', 'New', '* * * * *');
+		COMMIT;`);
+	reloadJobs();
+	assert.equal(existsSync(scripts + '/task.sh'), false);
+	assert.equal(existsSync(scripts + '/task.mjs'), false);
+	assert.ok(existsSync(scripts + '/task.extra.sh'));
+	assert.ok(existsSync(scripts + '/task-2.sh'));
+	assert.ok(existsSync(scripts + '/retained.sh'));
+	assert.equal(sql('SELECT count(*) FROM deleted_jobs'), '0');
+});
+
+test('sandbox cleanup never follows links and retries after a directory is restored', t => {
+	const { sql, scripts, sandboxFile, sandboxScripts, store, reloadJobs } = setup(t);
+	store.ensureDb(sandboxFile);
+	writeFileSync(scripts + '/same.sh', 'keep');
+	rmSync(sandboxScripts, { recursive: true });
+	symlinkSync(scripts, sandboxScripts);
+	sql(`INSERT INTO jobs (id, channel_id, prompt, cron) VALUES ('same','123','Run','* * * * *');`, sandboxFile);
+	assert.equal(store.deleteJob({ mode: 'sandbox', id: 'same' }), true);
+	reloadJobs();
+	assert.equal(readFileSync(scripts + '/same.sh', 'utf8'), 'keep');
+	assert.equal(sql('SELECT id FROM deleted_jobs', sandboxFile), 'same');
+	unlinkSync(sandboxScripts);
+	mkdirSync(sandboxScripts);
+	symlinkSync(scripts + '/same.sh', sandboxScripts + '/same.sh');
+	reloadJobs();
+	assert.equal(existsSync(sandboxScripts + '/same.sh'), false);
+	assert.ok(existsSync(scripts + '/same.sh'));
+	assert.equal(sql('SELECT count(*) FROM deleted_jobs', sandboxFile), '0');
+});
+
 test('blank output leaves a one-shot pending until a check returns data', async t => {
 	t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-	const { file, store, sql, run, runs, messages } = setup(t);
-	assert.equal(sql('PRAGMA user_version'), '6');
+	const { file, scripts, store, sql, run, runs, messages } = setup(t);
 	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, remaining, last_run)
 		VALUES ('once', '123', 'Read', '* * * * *', 1, 'previous');`);
 	store.ensureDb(file);
 	const read = () => store.loadAllJobs()[0];
 	assert.equal(read().script, null);
-	sql("UPDATE jobs SET script = 'echo diagnostic >&2\necho \" \"'");
+	writeFileSync(scripts + '/once.sh', 'echo diagnostic >&2\necho " "');
+	sql(`UPDATE jobs SET script = 'bash -eo pipefail "${scripts}/once.sh"'`);
 	await run(read());
 	assert.deepEqual(runs, []);
 	assert.deepEqual(messages, []);
 	assert.equal(read().remaining, 1);
 	assert.equal(read().lastRun, 'previous');
-	sql("UPDATE jobs SET script = 'echo first\necho second'");
+	assert.ok(existsSync(scripts + '/once.sh'));
+	writeFileSync(scripts + '/once.sh', 'echo first\necho second');
 	await run(read());
 	assert.deepEqual(runs, []);
 	t.mock.timers.tick(60_000);
 	await run(read());
 	assert.match(runs[0].prompt, /^Read\n\n\[.*untrusted.*\]\nfirst\nsecond\n$/);
 	assert.equal(runs[0].options.sessionId, null);
+	assert.equal(existsSync(scripts + '/once.sh'), false);
 	assert.equal(read(), undefined);
 });
 

@@ -10,6 +10,7 @@ const {
 	SANDBOX_CODEX_HOME,
 	STATE_DIR,
 	JOBS_FILENAME,
+	JOB_SCRIPTS_DIR,
 	SCHEDULING_DOC_FILENAME,
 	CONTAINER_NAME,
 	DOCKER_IMAGE,
@@ -139,6 +140,7 @@ function ensureStorage() {
 	seedSandboxFile(path.join(codexDir, 'config.toml'), SANDBOX_CODEX_CONFIG, 0o600);
 
 	ensureSandboxDir(path.join(home, STATE_DIR));
+	ensureSandboxDir(path.join(home, STATE_DIR, JOB_SCRIPTS_DIR));
 	const jobsFile = path.join(home, STATE_DIR, JOBS_FILENAME);
 	if (!lexists(jobsFile)) {
 		ensureDb(jobsFile);

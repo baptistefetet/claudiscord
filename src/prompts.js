@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const {
 	ADMIN_USER_HOME,
-	SANDBOX_USER_HOME,
+	JOB_SCRIPTS_DIR,
 	SANDBOX_HOST_HOME,
 	ADMIN_JOBS_FILE,
 	SANDBOX_JOBS_FILE,
@@ -135,7 +135,7 @@ complete reference; the channel ID and name it asks for are in your instructions
 
 ## Database
 
-- {{jobsPath}} — single table \`jobs\`, via the \`sqlite3\` CLI only. It always holds the
+- {{jobsPath}} — use only the \`jobs\` table via the \`sqlite3\` CLI. It always holds the
   complete, up-to-date state of all jobs for the current execution mode.
 - ALWAYS run \`.timeout 5000\` first (the scheduler may hold a write lock): as an argument OR
   as the heredoc's first line — never both, sqlite3 would then ignore stdin and exit 0
@@ -144,10 +144,10 @@ complete reference; the channel ID and name it asks for are in your instructions
 
 ## Columns
 
-- id: unique string, PRIMARY KEY. A running job schedules follow-up work under a fresh id:
-  ending the run deletes any row rewritten under its own
+- id: use a fresh, stable ID for each job, including follow-ups. Edit existing jobs
+  with \`UPDATE\` and keep the ID. Do not recycle deleted IDs.
 - prompt: required text. Use \`''\` to run a script without an agent.
-- script: optional multiline Bash script. At least one of prompt and script must be nonblank.
+- script: optional Bash command to run the script. At least one of prompt and script must be nonblank.
 - cron: five fields (minute through weekday), timezone Europe/Paris
 - remaining: executions left. 0 = infinite (recurring); >0 is decremented after each run and
   the job is auto-removed at 0; use 1 for a one-shot
@@ -170,10 +170,14 @@ Do not stagger extra jobs to poll faster. They can process the same event twice.
 
 ## Scripts
 
-Keep short Bash commands inline in \`script\`. Store new job scripts in
-\`{{jobHome}}/scripts/claudiscord/\`. Create the directory when setting up the job
-if needed. Use absolute paths in the job and its prompt. Never store scripts
-under \`{{jobHome}}/.claudiscord/\`.
+Always save job scripts as \`{{scriptsPath}}/<job-id>.<extension>\`. Choose an ID
+with letters, digits, hyphens or underscores. Put only the launch command in
+\`script\`. Use absolute paths in the command and prompt.
+
+Each job owns all files with its exact ID before the final extension. Never share
+these files between jobs.
+Delete the job row to stop it. Claudiscord removes its files on the next reload,
+including after the last run or a session reset that deletes the job.
 
 - Prompt only (NULL or blank script): run the agent at each scheduled time.
 - Script only (blank prompt): use for tasks that need no agent. Successful nonblank
@@ -210,15 +214,19 @@ Never build scripts from untrusted content or embed secrets.
 
 Check hourly. Only usage above 90% sends the filesystem row to the agent.
 
-Quote the heredoc delimiter to preserve Bash variables. Double single quotes inside SQL
-strings. Replace the channel id and name with the ones in your instructions.
+Quote heredoc delimiters to preserve Bash variables. Use a fresh job ID and replace
+the channel ID and name with the ones in your instructions.
 
 \`\`\`bash
-sqlite3 {{jobsPath}} <<'SQL'
+set -eC
+cat > "{{scriptsPath}}/disk.sh" <<'BASH'
+df -P / | awk 'NR == 2 && $5 + 0 > 90 { print }'
+BASH
+sqlite3 -bail "{{jobsPath}}" <<'SQL'
 .timeout 5000
 INSERT INTO jobs (id, prompt, script, cron, channel_id, channel_name, created, description)
 VALUES ('disk', 'Report the mount point and usage. Suggest one safe way to free space.',
-  'df -P / | awk ''NR == 2 && $5 + 0 > 90 { print }''',
+  'bash -eo pipefail "{{scriptsPath}}/disk.sh"',
   '0 * * * *', '<channel_id>', '<channel_name>', '2026-01-01T00:00:00Z', 'Hourly disk check');
 SQL
 \`\`\`
@@ -386,9 +394,10 @@ function getLiveInstructions({ botName, userName, mode }) {
 }
 
 function getSchedulingDoc(mode = 'admin') {
+	const jobsPath = mode === 'sandbox' ? SANDBOX_JOBS_FILE : ADMIN_JOBS_FILE;
 	return render(SCHEDULING_DOC, {
-		jobHome: mode === 'sandbox' ? SANDBOX_USER_HOME : ADMIN_USER_HOME,
-		jobsPath: mode === 'sandbox' ? SANDBOX_JOBS_FILE : ADMIN_JOBS_FILE,
+		jobsPath,
+		scriptsPath: path.join(path.dirname(jobsPath), JOB_SCRIPTS_DIR),
 		scriptSeconds: JOB_SCRIPT_TIMEOUT_MS / 1000,
 		scriptBytes: JOB_SCRIPT_MAX_BYTES,
 	});

@@ -42,6 +42,7 @@ const ADMIN_USER_HOME = os.homedir();
 const SANDBOX_USER_HOME = '/home/claude';
 const STATE_DIR = '.claudiscord';
 const JOBS_FILENAME = 'jobs.db';
+const JOB_SCRIPTS_DIR = 'scripts';
 const ADMIN_SESSIONS_FILENAME = 'sessions.json';
 
 const ADMIN_JOBS_FILE = path.join(ADMIN_USER_HOME, STATE_DIR, JOBS_FILENAME);
@@ -174,6 +175,7 @@ module.exports = {
 	HOST_CODEX_AUTH_FILE,
 	STATE_DIR,
 	JOBS_FILENAME,
+	JOB_SCRIPTS_DIR,
 	SHELL_TIMEOUT_MS,
 	KILL_GRACE_MS,
 	DISCORD_MAX_MSG_LENGTH,

@@ -1,9 +1,11 @@
 const fs = require('fs');
+const path = require('path');
 const { execFileSync } = require('child_process');
 const cron = require('node-cron');
 const {
 	ADMIN_JOBS_FILE,
 	SANDBOX_HOST_JOBS_FILE,
+	JOB_SCRIPTS_DIR,
 } = require('./config');
 const log = require('./logger');
 
@@ -12,6 +14,7 @@ const REQUIRED_FIELDS = ['id', 'prompt', 'cron', 'channelId'];
 // STRICT rejects mistyped values at insert time — the table is also written
 // by agents through the sqlite3 CLI, outside claudiscord's validation.
 const SCHEMA = `
+BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS jobs (
 	id              TEXT PRIMARY KEY,
 	channel_id      TEXT NOT NULL,
@@ -26,7 +29,16 @@ CREATE TABLE IF NOT EXISTS jobs (
 	description     TEXT,
 	script          TEXT
 ) STRICT;
-PRAGMA user_version = 6;
+-- Also catch direct DELETEs from agents. A replacement with the same ID owns its files.
+CREATE TABLE IF NOT EXISTS deleted_jobs (id TEXT PRIMARY KEY) STRICT;
+CREATE TRIGGER IF NOT EXISTS queue_script_cleanup AFTER DELETE ON jobs BEGIN
+	INSERT OR IGNORE INTO deleted_jobs(id) VALUES (OLD.id);
+END;
+CREATE TRIGGER IF NOT EXISTS keep_reused_scripts AFTER INSERT ON jobs BEGIN
+	DELETE FROM deleted_jobs WHERE id = NEW.id;
+END;
+PRAGMA user_version = 7;
+COMMIT;
 `;
 
 function fileFor(mode) {
@@ -60,6 +72,40 @@ function ensureDb(file) {
 	runSqlite(file, SCHEMA);
 }
 
+// The sandbox controls both directory names. Pin each directory without following
+// links, then unlink only direct children whose exact filename stem is a deleted ID.
+function removeScripts(file, ids) {
+	const flags = fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW;
+	const state = fs.openSync(path.dirname(file), flags);
+	let scripts;
+	try {
+		scripts = fs.openSync(`/proc/self/fd/${state}/${JOB_SCRIPTS_DIR}`, flags);
+		const dir = `/proc/self/fd/${scripts}`;
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+			const { name, ext } = path.parse(entry.name);
+			if (ext && ids.has(name)) fs.rmSync(path.join(dir, entry.name), { force: true });
+		}
+	} catch (err) {
+		if (scripts !== undefined || err.code !== 'ENOENT') throw err;
+	} finally {
+		if (scripts !== undefined) fs.closeSync(scripts);
+		fs.closeSync(state);
+	}
+}
+
+// Acknowledge after unlinking. A failed cleanup can retry on the next reload,
+// even after a restart. Never infer deletions from a missing or invalid job list.
+function cleanupScripts(file, ids) {
+	if (!ids.size) return;
+	try {
+		removeScripts(file, ids);
+		runSqlite(file, `DELETE FROM deleted_jobs WHERE id IN (${[...ids].map(sqlLit).join(',')});`);
+	} catch (err) {
+		log.warn(`Failed to clean job scripts for ${file}: ${err.message}`);
+	}
+}
+
 function rowToJob(row) {
 	return {
 		id: row.id,
@@ -82,11 +128,15 @@ function readJobsDb(file) {
 	// sandbox db must stay owned by the container user), so bail out first.
 	if (!fs.existsSync(file)) return [];
 	try {
-		// sqlite3 -json prints nothing at all for an empty result set.
-		const out = runSqlite(file, `SELECT id, channel_id, channel_name, prompt, script, cron,
-			remaining, isolated, created, last_run, last_session_id, description FROM jobs;`, { json: true });
+		// Read active and deleted IDs in one snapshot, including jobs with invalid schedules.
+		const out = runSqlite(file, `
+			WITH ids AS (SELECT id FROM jobs UNION ALL SELECT id FROM deleted_jobs)
+			SELECT ids.id, jobs.id IS NULL AS deleted, channel_id, channel_name, prompt, script,
+				cron, remaining, isolated, created, last_run, last_session_id, description
+			FROM ids LEFT JOIN jobs USING (id);`, { json: true });
 		const rows = out.trim() ? JSON.parse(out) : [];
-		return rows.map(rowToJob);
+		cleanupScripts(file, new Set(rows.filter(row => row.deleted).map(row => row.id)));
+		return rows.filter(row => !row.deleted).map(rowToJob);
 	} catch (err) {
 		log.warn(`Failed to read jobs db ${file}: ${err.message}`);
 		return [];
