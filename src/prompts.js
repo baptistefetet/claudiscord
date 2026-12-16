@@ -245,7 +245,7 @@ function readHomeFile(mode, name) {
 /** Persona shared by the agent and the voice call. */
 const readSoul = mode => readHomeFile(mode, 'SOUL.md');
 
-/** Names and jargon speech recognition gets wrong, as comma-separated terms: voice only. */
+/** Names and jargon speech recognition gets wrong, cited in a sentence: voice only. */
 const readLexicon = mode => readHomeFile(mode, 'LEXICON.md').replace(/\s+/g, ' ');
 
 // Replace {{#flag}}...{{/flag}} blocks based on boolean flags.

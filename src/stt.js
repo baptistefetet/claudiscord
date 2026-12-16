@@ -14,7 +14,7 @@ function fitTerms(terms, max = PROMPT_MAX_CHARS) {
 
 /**
  * Transcribe a Discord voice message (the mic button's attachment) via Groq Whisper.
- * `lexicon`: comma-separated terms whose spelling the model should know.
+ * `lexicon`: a sentence citing terms whose spelling the model should know.
  */
 async function transcribeVoiceMessage(attachment, { apiKey, model, language, lexicon }) {
 	if (!apiKey) throw new Error('GROQ_API_KEY missing');
