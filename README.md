@@ -10,7 +10,7 @@ A single-user Discord bot that drives [Claude Code](https://docs.anthropic.com/e
 - **One conversation per channel**: each channel, DM or thread has its own session, mode and agent. The channel topic is injected as standing context. Prompts are queued per channel, and different channels run in parallel.
 - **Live progress** of the running prompt, which can be stopped without losing the conversation.
 - **Fixed models**: prompts use the agent's high model (`opus` / `gpt-6.3-astra`), jobs the medium one (`sonnet` / `gpt-6.2-sol`), reasoning effort `xhigh`.
-- **Scheduled jobs, created by asking**: "check the disk every morning and tell me only if it's above 90%" is enough. Jobs report to their channel and can stay silent when there's nothing to say.
+- **Scheduled jobs.** Ask “Check disk usage every morning and alert me only if it exceeds 90%.” Alerts go to the channel where you asked. Checks can run as often as once a minute.
 - **Repository diff**: each channel can point at a git repository, whose uncommitted changes are published on demand as a secret gist.
 - **Voice**: voice messages are transcribed (Groq Whisper). In voice channels, a realtime voice assistant (GPT-Live, on your ChatGPT subscription) holds the conversation and hands tasks to the channel's agent.
 - **Files both ways**: files dropped in a channel are saved to disk and handed to the agent, with or without a message; the agent can attach files (screenshots, PDFs…) to its answers.
@@ -90,7 +90,7 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 | `/version` | Agent CLI versions (warns on a stale sandbox mount) |
 | `/skills` | Skills of both agents in both environments |
 | `/login` | Log in the current agent in the current mode |
-| `/jobs` | List scheduled jobs |
+| `/jobs` | List scheduled jobs in both admin and sandbox modes |
 | `/clean` | Delete received files in both environments |
 | `/git` | Set or change this channel's git repository |
 | `/diff` | Uncommitted changes of that repository as a secret gist (needs `GITHUB_TOKEN`) |
@@ -102,15 +102,9 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 | `/restart` | Admin: restart the service |
 | `!<command>` | Shell command on the host or in the container |
 
-**Jobs** run in the environment of the channel that created them. When you reset a session, Claudiscord deletes the jobs tied to that conversation, including recurring ones, then posts their count and IDs in the channel. Isolated jobs survive the reset. Voice-created jobs are always isolated.
+**Managing jobs.** To change or cancel a job, ask in the mode where you created it. Try “Move the disk check to 8 AM” or “Cancel the disk check.”
 
-Inserting a row in the SQLite `jobs` table schedules the job automatically. Save even a one-line script in `~/.claudiscord/scripts/<job-id>.<extension>` in its own environment. The `script` field holds only the relative path, e.g. `scripts/disk.sh`. Claudiscord selects Bash, Node.js or Python 3 by extension and removes the job's files on the first reload after deletion.
-
-- **Prompt only** runs the agent at each scheduled time, in a fresh session by default.
-- **Script only** sends successful script output straight to the channel without using an agent. Blank output stays silent. Every attempt counts toward the run limit.
-- For **conditional monitoring**, put a script and a prompt on the same job. The script runs first. On success, nonblank output is appended to the prompt and starts the agent in the same run. A blank or failed check skips the agent and preserves the run limit.
-
-Each job can start at most once per minute, even after a blank check. Scripts have a 15 s timeout and a 16 KiB combined output limit. Agent runs have a 1 h timeout. Failures alert the channel. `/jobs` distinguishes standalone scripts from pre-checks.
+When you reset a conversation with `/new` or switch agents or modes, Claudiscord cancels the jobs tied to that conversation and tells you which ones. Independent jobs, including those created during a live voice call, keep running.
 
 **Voice assistant** needs the host Codex ChatGPT login (`/codex` + `/login` in an admin channel). It relies on an undocumented endpoint that may break.
 

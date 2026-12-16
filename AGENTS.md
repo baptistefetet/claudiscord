@@ -2,7 +2,7 @@
 
 Single-user Discord relay to Claude Code CLI and/or Codex CLI + scheduled job runner. Single Node.js process. See `README.md` for installation and the commands reference, `BACKLOG.md` for the backlog.
 
-Mechanisms are documented at their call sites; this file keeps only the cross-module rules.
+Write `README.md` for people installing, configuring and using Claudiscord. Update it only when something changes for them. Keep agent instructions in `src/prompts.js`, cross-module rules here and implementation details next to the code.
 
 ## Architecture
 
