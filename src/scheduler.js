@@ -1,6 +1,7 @@
+const path = require('node:path');
 const cron = require('node-cron');
 const {
-	AUTHORIZED_USER_ID, JOB_TIMEOUT_MS, ADMIN_USER_HOME, SANDBOX_USER_HOME,
+	AUTHORIZED_USER_ID, JOB_TIMEOUT_MS, ADMIN_USER_HOME, SANDBOX_USER_HOME, STATE_DIR,
 	JOB_SCRIPT_TIMEOUT_MS, JOB_SCRIPT_MAX_BYTES,
 } = require('./config');
 const { spawnCollect } = require('./spawn');
@@ -9,7 +10,7 @@ const { runQueued } = require('./queue');
 const { getSystemPrompt } = require('./prompts');
 const { executePrompt } = require('./executor');
 const sessions = require('./sessions');
-const { loadAllJobs, jobKey, recordJobRun, deleteJob, deleteNonIsolatedJobs } = require('./jobs-store');
+const { loadAllJobs, jobKey, scriptRunner, recordJobRun, deleteJob, deleteNonIsolatedJobs } = require('./jobs-store');
 const { sendToChannel, getClient } = require('./discord');
 const log = require('./logger');
 
@@ -146,10 +147,22 @@ function handleSessionCleared(channelId, reason) {
 	).catch(err => log.warn(`Job deletion notice failed for channel ${channelId}: ${err.message}`));
 }
 
+// Check the file as the executing user, inside Docker for sandbox jobs.
+// Only this fixed program is shell code. The path is always a separate argument.
+const RUN_SCRIPT = `
+file=$1
+dir=\${file%/*}
+[[ ! -L \${dir%/*} && ! -L $dir && ! -L $file && -f $file ]] || exit 126
+shift
+exec "$@" -- "$file"
+`;
+
 function spawnJobScript(job) {
+	const runner = scriptRunner(job);
+	if (!runner) throw new Error('Invalid job script path');
 	const home = job.mode === 'admin' ? ADMIN_USER_HOME : SANDBOX_USER_HOME;
-	// Commands in the script may read stdin. Keep the source in one Bash argument.
-	const args = ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', '--', job.script];
+	const file = path.join(home, STATE_DIR, job.script);
+	const args = ['--noprofile', '--norc', '-c', RUN_SCRIPT, 'job-script', file, ...runner];
 	const options = {
 		label: `Script '${jobKey(job)}'`,
 		env: { HOME: home, PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', TZ: 'Europe/Paris' },
@@ -180,6 +193,7 @@ async function runJobScript(job) {
 			return stdout.replaceAll('\0', '\\0');
 		}
 		reason = code === null ? 'terminated by signal' : `exit code ${code}`;
+		if (code === 126) reason += ' — check that the script is a regular file with no symlinks';
 	} catch (err) {
 		if (err.code === 'TIMEOUT') reason = `exceeded ${JOB_SCRIPT_TIMEOUT_MS / 1000} s`;
 		else if (err.code === 'OUTPUT_LIMIT') reason = `output exceeded ${JOB_SCRIPT_MAX_BYTES} bytes`;

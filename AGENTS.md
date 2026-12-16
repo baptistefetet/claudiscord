@@ -11,7 +11,7 @@ Discord message (DM, guild channel, thread, text-in-voice)
   -> authorized user only (AUTHORIZED_USER_ID, required at boot) -> command dispatcher
   -> executePrompt(agent, mode, prompt, { tier: 'high' })   [FIFO keyed by channelId]
        mode admin -> host CLI, mode sandbox -> docker exec in the single container
-Scheduler (minute ticker) -> Bash script and/or agent prompt (medium tier) -> notify job.channel_id
+Scheduler (minute ticker) -> script and/or agent prompt (medium tier) -> notify job.channel_id
 ```
 
 - Each channel (DM and public thread included) has its own `mode` (`admin`/`sandbox`), `agent` (`claude`/`codex`) and session, persisted in `ADMIN_USER_HOME/.claudiscord/sessions.json`. A thread snapshots its parent's mode/agent on first contact but starts a fresh session; a `/fork` thread snapshots its source's mode/agent/`depotPath` and forks its session on the first run (`forkFrom`), so the source is never touched. That first run misses the prompt cache: the system prompt carries the thread name.
@@ -71,10 +71,10 @@ scripts/update-sandbox.sh   apt upgrade inside the container (/upgrade)
 
 - Two SQLite databases, never merged: `<home>/.claudiscord/jobs.db` for admin and sandbox. `job.mode` is the database the job lives in: that is the security boundary. The agent is resolved live from the channel at each run.
 - Schema in `jobs-store.js::SCHEMA` (`STRICT`, since agents insert rows through the CLI). A job is stopped by deleting its row; `remaining` 0 = infinite.
-- A job needs a nonblank `prompt` or `script`. Bash runs under the job lock and maintenance gate outside the channel FIFO, in the database's environment. With a prompt, only successful nonblank stdout starts an agent and consumes a run. With a blank prompt, every attempt counts and successful nonblank stdout goes directly to Discord without mentions, attachment parsing or agent output filtering.
+- A job needs a nonblank `prompt` or `script`. Scripts run under the job lock and maintenance gate outside the channel FIFO, in the database's environment. With a prompt, only successful nonblank stdout starts an agent and consumes a run. With a blank prompt, every attempt counts and successful nonblank stdout goes directly to Discord without mentions, attachment parsing or agent output filtering.
 - All access through the `sqlite3` CLI, each call starting with `.timeout 5000`. No WAL (sidecar files would change ownership of the sandbox db). `recordJobRun` is one transaction.
 - The minute ticker never replays missed minutes. `reloadJobs()` runs at boot and after every prompt and job (no `fs.watch`).
-- Job scripts live in `<home>/.claudiscord/scripts/<job-id>.<extension>`. SQLite tracks deleted IDs per database so a reload cleans up direct SQL deletions as well as session resets and final runs. Only the exact filename stem identifies the owner.
+- Store only `scripts/<job-id>.<extension>` in `jobs.script`, relative to the mode's `.claudiscord/`. `jobs-store.js::SCRIPT_RUNNERS` defines the interpreters. SQLite tracks deleted IDs per database so a reload cleans up direct SQL deletions as well as session resets and final runs. Only the exact filename stem identifies the owner.
 - Agent-facing reference: the system prompt holds the prohibitions (no crontab etc.) and a pointer to `<home>/.claudiscord/scheduling.md`; job runs get the doc inline. The file is regenerated from `prompts.js::getSchedulingDoc` (admin at boot, sandbox in `ensureStorage`): edit the source, not the file.
 - `NOTIFY_NONE` as the last line drops agent output only. The convention must never be described without its "only if the job's prompt asks for it" guard. Errors always notify.
 - Non-isolated jobs (`isolated = 0`) end with the channel's live session. Only agent prompts add a conversation turn. Any session drop (`sessions.js::dropSession`, or channel purge) deletes that channel's non-isolated jobs in **both** databases through the `scheduler.handleSessionCleared` observer. `SESSION_REQUIRED`/`CHANNEL_CONTEXT_CHANGED` guard agent runs already past `tick()` but not yet enqueued. Accepted gap: `requireSession` checks that a session exists, not which one, so such a run can join a session opened in the meantime. These runs mark themselves in-band at the head of the prompt, because the system prompt is not in the transcript.

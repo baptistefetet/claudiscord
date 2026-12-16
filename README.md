@@ -104,11 +104,11 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 
 **Jobs** run in the environment of the channel that created them. When you reset a session, Claudiscord deletes the jobs tied to that conversation, including recurring ones, then posts their count and IDs in the channel. Isolated jobs survive the reset. Voice-created jobs are always isolated.
 
-Store each job's scripts in `~/.claudiscord/scripts/<job-id>.<extension>` in its own environment. When a job is deleted, Claudiscord removes its files on the next schedule reload. For example, deleting `disk` removes `disk.sh` but leaves `disk-weekly.sh` intact.
+Inserting a row in the SQLite `jobs` table schedules the job automatically. Save even a one-line script in `~/.claudiscord/scripts/<job-id>.<extension>` in its own environment. The `script` field holds only the relative path, e.g. `scripts/disk.sh`. Claudiscord selects Bash, Node.js or Python 3 by extension and removes the job's files on the first reload after deletion.
 
 - **Prompt only** runs the agent at each scheduled time, in a fresh session by default.
-- **Script only** sends successful Bash output straight to the channel without using an agent. Blank output stays silent. Every attempt counts toward the run limit.
-- For **conditional monitoring**, put a script and a prompt on the same job. Bash runs first. On success, nonblank output is appended to the prompt and starts the agent in the same run. A blank or failed check skips the agent and preserves the run limit.
+- **Script only** sends successful script output straight to the channel without using an agent. Blank output stays silent. Every attempt counts toward the run limit.
+- For **conditional monitoring**, put a script and a prompt on the same job. The script runs first. On success, nonblank output is appended to the prompt and starts the agent in the same run. A blank or failed check skips the agent and preserves the run limit.
 
 Each job can start at most once per minute, even after a blank check. Scripts have a 15 s timeout and a 16 KiB combined output limit. Agent runs have a 1 h timeout. Failures alert the channel. `/jobs` distinguishes standalone scripts from pre-checks.
 

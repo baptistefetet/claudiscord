@@ -91,7 +91,7 @@ message. Attach a file from its own path if it stays there after your answer; ot
 it to {{filesPath}} first, without overwriting an existing file.
 
 --- Scheduling ---
-Use scheduled jobs for reminders, follow-ups and recurring checks. Bash scripts can run
+Use scheduled jobs for reminders, follow-ups and recurring checks. Scripts can run
 alone or decide whether to run the agent. Split agent work longer than one hour across jobs.
 {{#interactive}}
 Before creating, changing or reporting on a job, read {{schedulingDocPath}} — it holds the
@@ -130,10 +130,15 @@ posted to the chat, and the voice model says the gist of it aloud.
 // scheduled run gets it inlined.
 const SCHEDULING_DOC = `# Scheduling a job
 
+Jobs are rows in a SQLite database read by Claudiscord's scheduler.
+Inserting a row in \`jobs\` schedules it automatically. Claudiscord reloads the schedule
+at startup and after each prompt or job.
+
 ## 1. Choose what runs
 
-Use one job per monitor. Supply \`prompt\` as text. If both \`prompt\` and \`script\` are
-blank, Claudiscord ignores the job.
+Use one job per monitor. Supply \`prompt\` as text. For \`script\`, store only a path relative
+to \`.claudiscord/\`, e.g. \`{{scriptsDir}}/disk.sh\`, even for a one-line check.
+Claudiscord ignores jobs with both fields blank.
 
 - **Prompt only** (\`script=NULL\`). The agent runs every time, e.g. to summarize daily news.
 - **Script only** (\`prompt=''\`). Use for raw build reports or other tasks that need no agent.
@@ -145,7 +150,8 @@ blank, Claudiscord ignores the job.
   and print small batches. The agent advances any cursor only after successful processing.
 
 Both \`echo 0\` and \`echo 1\` trigger a conditional prompt. A nonzero exit reports an
-error. For no match (e.g. \`grep\` status 1), exit 0 with blank stdout to use no agent tokens.
+error. For no match, exit 0 with blank stdout to use no agent tokens. Handle expected
+failures inline in Bash, e.g. \`grep pattern file || [ $? -eq 1 ]\`.
 
 ## 2. Choose the session
 
@@ -182,14 +188,13 @@ Prefer one statement. Wrap read-then-write operations in \`BEGIN IMMEDIATE; ... 
   \`created\` (ISO date) are optional. Never edit \`last_run\` or \`last_session_id\`.
 - Give each job a fresh \`id\` (letters, digits, hyphens, underscores). Keep it on \`UPDATE\`.
   Use \`DELETE\` to stop. Never recycle IDs or share job scripts.
-- Save every script as \`{{scriptsPath}}/<job-id>.<extension>\`. Put only the
-  launch command in \`script\`. Use absolute paths in commands and prompts. After a job is
-  deleted, the next reload removes its files by exact ID before the final extension.
+- Write every script to \`{{scriptsPath}}/<job-id>.<ext>\`. No symlinks, commands
+  or arguments in \`script\`. Deleting a job removes its files by exact ID on reload.
 
-Bash runs from home with \`-e -o pipefail -c\`, a minimal environment, empty stdin
-and no startup files. Script errors, timeouts ({{scriptSeconds}} s) and excess output ({{scriptBytes}} bytes
-across stdout and stderr) alert the channel. Never embed secrets or build scripts
-from untrusted input.
+Claudiscord runs \`.sh\` with Bash (\`-e\` and pipefail enabled), \`.js\`, \`.mjs\` and \`.cjs\` with Node,
+and \`.py\` with Python 3 if installed. Scripts start in the user's home with empty stdin
+and a minimal environment. Errors, timeouts ({{scriptSeconds}} s) and excess output ({{scriptBytes}} bytes
+across stdout and stderr) alert the channel. Never embed secrets or build scripts from untrusted input.
 
 ## Example — check hourly until disk usage exceeds 90%
 
@@ -205,7 +210,7 @@ sqlite3 -bail "{{jobsPath}}" <<'SQL'
 INSERT INTO jobs (id, channel_id, channel_name, cron, isolated, remaining, prompt, script)
 VALUES ('disk', '<channel_id>', '<channel_name>', '0 * * * *', 1, 1,
   'Report the mount point and usage. Suggest one safe way to free space.',
-  'bash -eo pipefail "{{scriptsPath}}/disk.sh"');
+  '{{scriptsDir}}/disk.sh');
 SQL
 \`\`\`
 
@@ -380,6 +385,7 @@ function getSchedulingDoc(mode = 'admin') {
 	return render(SCHEDULING_DOC, {
 		jobsPath,
 		timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+		scriptsDir: JOB_SCRIPTS_DIR,
 		scriptsPath: path.join(path.dirname(jobsPath), JOB_SCRIPTS_DIR),
 		scriptSeconds: JOB_SCRIPT_TIMEOUT_MS / 1000,
 		scriptBytes: JOB_SCRIPT_MAX_BYTES,

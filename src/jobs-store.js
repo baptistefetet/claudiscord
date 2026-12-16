@@ -5,11 +5,35 @@ const cron = require('node-cron');
 const {
 	ADMIN_JOBS_FILE,
 	SANDBOX_HOST_JOBS_FILE,
+	SANDBOX_JOBS_FILE,
 	JOB_SCRIPTS_DIR,
 } = require('./config');
 const log = require('./logger');
 
 const REQUIRED_FIELDS = ['id', 'prompt', 'cron', 'channelId'];
+const SCRIPT_RUNNERS = {
+	sh: ['bash', '-eo', 'pipefail'],
+	js: ['node'], mjs: ['node'], cjs: ['node'],
+	py: ['python3'],
+};
+
+function scriptRunner({ id, script }) {
+	if (!/^[A-Za-z0-9_-]+$/.test(id)) return null;
+	const ext = path.extname(script).slice(1);
+	if (!Object.hasOwn(SCRIPT_RUNNERS, ext) || script !== `${JOB_SCRIPTS_DIR}/${id}.${ext}`) return null;
+	return SCRIPT_RUNNERS[ext];
+}
+
+// Reject mistakes at the agent's INSERT or UPDATE, before a job can run.
+function scriptGuard(name, event) {
+	const paths = Object.keys(SCRIPT_RUNNERS).map(ext => `'${JOB_SCRIPTS_DIR}/' || NEW.id || '.${ext}'`);
+	return `CREATE TRIGGER IF NOT EXISTS ${name} BEFORE ${event} ON jobs
+	WHEN trim(NEW.script, char(9,10,11,12,13,32)) <> '' AND (
+		NEW.id = '' OR NEW.id GLOB '*[^A-Za-z0-9_-]*' OR NEW.script NOT IN (${paths.join(', ')})
+	) BEGIN
+		SELECT RAISE(ABORT, 'Expected ${JOB_SCRIPTS_DIR}/<job-id>.<extension> in script');
+	END;`;
+}
 
 // STRICT rejects mistyped values at insert time — the table is also written
 // by agents through the sqlite3 CLI, outside claudiscord's validation.
@@ -37,8 +61,6 @@ END;
 CREATE TRIGGER IF NOT EXISTS keep_reused_scripts AFTER INSERT ON jobs BEGIN
 	DELETE FROM deleted_jobs WHERE id = NEW.id;
 END;
-PRAGMA user_version = 7;
-COMMIT;
 `;
 
 function fileFor(mode) {
@@ -69,7 +91,20 @@ function sqlLit(value) {
 }
 
 function ensureDb(file) {
-	runSqlite(file, SCHEMA);
+	// Convert only exact launchers of a job's own file. Never parse arbitrary shell
+	// code or drop a check, which would turn its prompt into an unconditional run.
+	const dir = path.join(path.dirname(file === SANDBOX_HOST_JOBS_FILE ? SANDBOX_JOBS_FILE : file), JOB_SCRIPTS_DIR);
+	const runners = Object.entries(SCRIPT_RUNNERS).map(([ext, argv]) => `('${argv.join(' ')}', '.${ext}')`);
+	runSqlite(file, `${SCHEMA}
+		WITH runners(cmd, ext) AS (VALUES ${runners.join(', ')})
+		UPDATE jobs SET script = '${JOB_SCRIPTS_DIR}/' || id || ext FROM runners
+		WHERE (SELECT user_version FROM pragma_user_version) < 8
+		  AND script IN (cmd || ' ' || ${sqlLit(dir + '/')} || id || ext,
+		                 cmd || ' "' || ${sqlLit(dir + '/')} || id || ext || '"');
+		${scriptGuard('check_script_insert', 'INSERT')}
+		${scriptGuard('check_script_update', 'UPDATE OF id, script')}
+		PRAGMA user_version = 8;
+		COMMIT;`);
 }
 
 // The sandbox controls both directory names. Pin each directory without following
@@ -150,6 +185,10 @@ function validateJob(job) {
 	}
 	if (typeof job.id !== 'string' || !job.id) return false;
 	if (typeof job.prompt !== 'string' || (!job.prompt && !job.script)) return false;
+	if (job.script && !scriptRunner(job)) {
+		log.warn(`Job '${job.id}' needs a script path like ${JOB_SCRIPTS_DIR}/${job.id}.sh`);
+		return false;
+	}
 	if (typeof job.cron !== 'string' || !cron.validate(job.cron)) return false;
 	if (typeof job.channelId !== 'string' || !job.channelId) return false;
 	return true;
@@ -262,4 +301,4 @@ COMMIT;
 	return removed;
 }
 
-module.exports = { loadAllJobs, jobKey, recordJobRun, deleteJob, deleteNonIsolatedJobs, ensureDb };
+module.exports = { loadAllJobs, jobKey, scriptRunner, recordJobRun, deleteJob, deleteNonIsolatedJobs, ensureDb };
