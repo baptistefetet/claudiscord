@@ -218,15 +218,17 @@ const HOME_FILE_MAX_BYTES = 8192;
 
 // Optional user files in <mode home>, read on every use so edits apply without a restart.
 // The sandbox owns its home and could swap one for a symlink, FIFO or device that
-// this root process would then read into the prompt: O_NOFOLLOW (ELOOP on a symlink),
-// O_NONBLOCK (no hang on a FIFO open), a regular-file check and a bounded read.
+// this root process would then read into the prompt: O_NOFOLLOW (ELOOP on a symlink,
+// allowed in the admin home), O_NONBLOCK (no hang on a FIFO open), a regular-file
+// check and a bounded read.
 function readHomeFile(mode, name) {
 	const home = mode === 'sandbox' ? SANDBOX_HOST_HOME : ADMIN_USER_HOME;
 	if (!home) return '';
+	const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
 	let fd;
 	try {
 		fd = fs.openSync(path.join(home, name),
-			fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+			O_RDONLY | O_NONBLOCK | (mode === 'admin' ? 0 : O_NOFOLLOW));
 		const stat = fs.fstatSync(fd);
 		if (!stat.isFile()) throw new Error('not a regular file');
 		if (stat.size > HOME_FILE_MAX_BYTES) throw new Error(`larger than ${HOME_FILE_MAX_BYTES} bytes`);
