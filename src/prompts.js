@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const {
 	ADMIN_USER_HOME,
+	SANDBOX_USER_HOME,
 	SANDBOX_HOST_HOME,
 	ADMIN_JOBS_FILE,
 	SANDBOX_JOBS_FILE,
@@ -168,6 +169,11 @@ are skipped. If asked for faster polling, explain this limit. Keep one job per m
 Do not stagger extra jobs to poll faster. They can process the same event twice.
 
 ## Scripts
+
+Keep short Bash commands inline in \`script\`. Store new job scripts in
+\`{{jobHome}}/scripts/claudiscord/\`. Create the directory when setting up the job
+if needed. Use absolute paths in the job and its prompt. Never store scripts
+under \`{{jobHome}}/.claudiscord/\`.
 
 - Prompt only (NULL or blank script): run the agent at each scheduled time.
 - Script only (blank prompt): use for tasks that need no agent. Successful nonblank
@@ -381,6 +387,7 @@ function getLiveInstructions({ botName, userName, mode }) {
 
 function getSchedulingDoc(mode = 'admin') {
 	return render(SCHEDULING_DOC, {
+		jobHome: mode === 'sandbox' ? SANDBOX_USER_HOME : ADMIN_USER_HOME,
 		jobsPath: mode === 'sandbox' ? SANDBOX_JOBS_FILE : ADMIN_JOBS_FILE,
 		scriptSeconds: JOB_SCRIPT_TIMEOUT_MS / 1000,
 		scriptBytes: JOB_SCRIPT_MAX_BYTES,
