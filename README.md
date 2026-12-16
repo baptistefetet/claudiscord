@@ -106,9 +106,9 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 
 - **Prompt only** runs the agent at each scheduled time, in a fresh session by default.
 - **Script only** sends successful Bash output straight to the channel without using an agent. Blank output stays silent. Every attempt counts toward the run limit.
-- With **both a script and a prompt**, Bash runs first as a pre-check. Only successful, nonblank output starts the agent and counts toward the run limit.
+- For **conditional monitoring**, put a script and a prompt on the same job. Bash runs first. On success, nonblank output is appended to the prompt and starts the agent in the same run. A blank or failed check skips the agent and preserves the run limit.
 
-Scripts have a 15 s timeout and a 16 KiB combined output limit. Agent runs have a 1 h timeout. Failures alert the channel. `/jobs` distinguishes standalone scripts from pre-checks.
+Each job can start at most once per minute, even after a blank check. Scripts have a 15 s timeout and a 16 KiB combined output limit. Agent runs have a 1 h timeout. Failures alert the channel. `/jobs` distinguishes standalone scripts from pre-checks.
 
 **Voice assistant** needs the host Codex ChatGPT login (`/codex` + `/login` in an admin channel). It relies on an undocumented endpoint that may break.
 
