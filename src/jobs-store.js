@@ -19,18 +19,18 @@ const SCRIPT_RUNNERS = {
 function scriptRunner({ id, script }) {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) return null;
 	const ext = path.extname(script).slice(1);
-	if (!Object.hasOwn(SCRIPT_RUNNERS, ext) || script !== `${JOB_SCRIPTS_DIR}/${id}.${ext}`) return null;
+	if (!Object.hasOwn(SCRIPT_RUNNERS, ext) || script !== `${id}.${ext}`) return null;
 	return SCRIPT_RUNNERS[ext];
 }
 
 // Reject mistakes at the agent's INSERT or UPDATE, before a job can run.
 function scriptGuard(name, event) {
-	const paths = Object.keys(SCRIPT_RUNNERS).map(ext => `'${JOB_SCRIPTS_DIR}/' || NEW.id || '.${ext}'`);
+	const names = Object.keys(SCRIPT_RUNNERS).map(ext => `NEW.id || '.${ext}'`);
 	return `CREATE TRIGGER IF NOT EXISTS ${name} BEFORE ${event} ON jobs
 	WHEN trim(NEW.script, char(9,10,11,12,13,32)) <> '' AND (
-		NEW.id = '' OR NEW.id GLOB '*[^A-Za-z0-9_-]*' OR NEW.script NOT IN (${paths.join(', ')})
+		NEW.id = '' OR NEW.id GLOB '*[^A-Za-z0-9_-]*' OR NEW.script NOT IN (${names.join(', ')})
 	) BEGIN
-		SELECT RAISE(ABORT, 'Expected ${JOB_SCRIPTS_DIR}/<job-id>.<extension> in script');
+		SELECT RAISE(ABORT, 'Expected <job-id>.<extension> in script');
 	END;`;
 }
 
@@ -62,7 +62,7 @@ CREATE TRIGGER IF NOT EXISTS keep_reused_scripts AFTER INSERT ON jobs BEGIN
 END;
 ${scriptGuard('check_script_insert', 'INSERT')}
 ${scriptGuard('check_script_update', 'UPDATE OF id, script')}
-PRAGMA user_version = 8;
+PRAGMA user_version = 9;
 COMMIT;
 `;
 
@@ -176,7 +176,7 @@ function validateJob(job) {
 	if (typeof job.id !== 'string' || !job.id) return false;
 	if (typeof job.prompt !== 'string' || (!job.prompt && !job.script)) return false;
 	if (job.script && !scriptRunner(job)) {
-		log.warn(`Job '${job.id}' needs a script path like ${JOB_SCRIPTS_DIR}/${job.id}.sh`);
+		log.warn(`Job '${job.id}' needs a script name like ${job.id}.sh`);
 		return false;
 	}
 	if (typeof job.cron !== 'string' || !cron.validate(job.cron)) return false;

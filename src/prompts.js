@@ -136,8 +136,8 @@ at startup and after each prompt or job.
 
 ## 1. Choose what runs
 
-Use one job per monitor. Supply \`prompt\` as text. For \`script\`, store only a path relative
-to \`.claudiscord/\`, e.g. \`{{scriptsDir}}/disk.sh\`, even for a one-line check.
+Use one job per monitor. Supply \`prompt\` as text. For \`script\`, store only the file name,
+e.g. \`disk.sh\`, even for a one-line check.
 Claudiscord ignores jobs with both fields blank.
 
 - **Prompt only** (\`script=NULL\`). The agent runs every time, e.g. to summarize daily news.
@@ -210,7 +210,7 @@ sqlite3 -bail "{{jobsPath}}" <<'SQL'
 INSERT INTO jobs (id, channel_id, channel_name, cron, isolated, remaining, prompt, script)
 VALUES ('disk', '<channel_id>', '<channel_name>', '0 * * * *', 1, 1,
   'Report the mount point and usage. Suggest one safe way to free space.',
-  '{{scriptsDir}}/disk.sh');
+  'disk.sh');
 SQL
 \`\`\`
 
@@ -385,7 +385,6 @@ function getSchedulingDoc(mode = 'admin') {
 	return render(SCHEDULING_DOC, {
 		jobsPath,
 		timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-		scriptsDir: JOB_SCRIPTS_DIR,
 		scriptsPath: path.join(path.dirname(jobsPath), JOB_SCRIPTS_DIR),
 		scriptSeconds: JOB_SCRIPT_TIMEOUT_MS / 1000,
 		scriptBytes: JOB_SCRIPT_MAX_BYTES,

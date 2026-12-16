@@ -70,7 +70,7 @@ function setup(t, spawnSandboxScript) {
 	const job = { id: 'test', channelId: '123', prompt: 'Read', mode: 'admin', isolated: true };
 	function script(source, id = job.id, ext = 'sh') {
 		writeFileSync(`${scripts}/${id}.${ext}`, source);
-		return `scripts/${id}.${ext}`;
+		return `${id}.${ext}`;
 	}
 	return { file, sandboxFile, scripts, sandboxScripts, script, store, sessions, sql, run, reloadJobs, job, runs, messages, deliveries };
 }
@@ -82,7 +82,7 @@ test('a session reset removes only the matching jobs and their scripts across bo
 		('follow-up', '123', 'Read', '* * * * *', 0),
 		('monitor', '123', 'Check', '* * * * *', 1);`);
 	sql(`INSERT INTO jobs (id, channel_id, prompt, script, cron, isolated) VALUES
-		('watch', '123', '', 'scripts/watch.mjs', '* * * * *', 0),
+		('watch', '123', '', 'watch.mjs', '* * * * *', 0),
 		('other', '456', 'Read', NULL, '* * * * *', 0);`, sandboxFile);
 	for (const dir of [scripts, sandboxScripts]) {
 		for (const name of ['follow-up.sh', 'watch.mjs', 'monitor.py', 'other.sh']) writeFileSync(dir + '/' + name, '');
@@ -107,9 +107,9 @@ test('a restart preserves jobs and pending script cleanup', t => {
 	const { file, scripts, sql, store, script } = setup(t);
 	script('echo ok', 'check');
 	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, script)
-		VALUES ('check', '123', 'Read', '* * * * *', 'scripts/check.sh');`);
+		VALUES ('check', '123', 'Read', '* * * * *', 'check.sh');`);
 	store.ensureDb(file);
-	assert.equal(store.loadAllJobs()[0].script, 'scripts/check.sh');
+	assert.equal(store.loadAllJobs()[0].script, 'check.sh');
 	assert.ok(existsSync(scripts + '/check.sh'));
 	sql("DELETE FROM jobs WHERE id = 'check'");
 	store.ensureDb(file);
@@ -121,21 +121,21 @@ test('loading an invalid script never turns a conditional job into an unconditio
 	const { sql, store } = setup(t);
 	sql(`DROP TRIGGER check_script_insert;
 		INSERT INTO jobs (id, channel_id, prompt, cron, script)
-		VALUES ('watch', '123', 'Read', '* * * * *', 'scripts/other.sh');`);
+		VALUES ('watch', '123', 'Read', '* * * * *', 'other.sh');`);
 	assert.deepEqual(store.loadAllJobs(), []);
 });
 
-test('SQLite only accepts a relative script path owned by this job', t => {
+test('SQLite only accepts a script name owned by this job', t => {
 	const { sql } = setup(t);
 	const insert = "INSERT INTO jobs (id, channel_id, prompt, cron, script) VALUES ('test','123','','* * * * *',";
-	assert.throws(() => sql(insert + "'df -P /')"), /Expected scripts/);
-	sql(insert + "'scripts/test.sh')");
-	for (const value of ['bash scripts/test.sh', '/scripts/test.sh', '../test.sh', 'scripts/../test.sh',
-		'scripts/other.sh', 'scripts/test.sh arg', 'scripts/test.txt', 'scripts/test.extra.sh']) {
-		assert.throws(() => sql(`UPDATE jobs SET script='${value}'`), /Expected scripts/);
+	assert.throws(() => sql(insert + "'df -P /')"), /Expected <job-id>/);
+	sql(insert + "'test.sh')");
+	for (const value of ['bash test.sh', '/test.sh', '../test.sh', './test.sh', 'scripts/test.sh',
+		'other.sh', 'test.sh arg', 'test.txt', 'test.extra.sh']) {
+		assert.throws(() => sql(`UPDATE jobs SET script='${value}'`), /Expected <job-id>/);
 	}
-	assert.throws(() => sql("UPDATE jobs SET id='other'"), /Expected scripts/);
-	assert.equal(sql('SELECT script FROM jobs'), 'scripts/test.sh');
+	assert.throws(() => sql("UPDATE jobs SET id='other'"), /Expected <job-id>/);
+	assert.equal(sql('SELECT script FROM jobs'), 'test.sh');
 });
 
 test('non-executable Node scripts run with no extra arguments', async t => {
@@ -148,8 +148,8 @@ test('missing files and links to other scripts never trigger the agent', async t
 	const { job, run, runs, messages, scripts, script } = setup(t);
 	script('echo unexpected', 'other');
 	symlinkSync('other.sh', scripts + '/test.sh');
-	await run({ ...job, script: 'scripts/test.sh' });
-	await run({ ...job, id: 'missing', script: 'scripts/missing.sh' });
+	await run({ ...job, script: 'test.sh' });
+	await run({ ...job, id: 'missing', script: 'missing.sh' });
 	assert.deepEqual(runs, []);
 	assert.equal(messages.length, 2);
 	for (const message of messages) assert.match(message, /Pre-check failed/);
@@ -207,7 +207,7 @@ test('blank output leaves a one-shot pending until a check returns data', async 
 	const read = () => store.loadAllJobs()[0];
 	assert.equal(read().script, null);
 	writeFileSync(scripts + '/once.sh', 'echo diagnostic >&2\necho " "');
-	sql("UPDATE jobs SET script = 'scripts/once.sh'");
+	sql("UPDATE jobs SET script = 'once.sh'");
 	await run(read());
 	assert.deepEqual(runs, []);
 	assert.deepEqual(messages, []);
@@ -286,7 +286,7 @@ test('sandbox checks run outside the channel queue and never fall back to host B
 		calls.push({ busy: queue.isBusy(job.channelId), args: args.slice(-4), input: options.input });
 		throw new Error('no Docker');
 	});
-	await run({ ...job, mode: 'sandbox', script: 'scripts/test.sh' });
+	await run({ ...job, mode: 'sandbox', script: 'test.sh' });
 	assert.deepEqual(calls, [{ busy: false, args: ['/home/claude/.claudiscord/scripts/test.sh', 'bash', '-eo', 'pipefail'], input: undefined }]);
 	assert.match(messages[0], /Pre-check failed/);
 	assert.deepEqual(runs, []);
@@ -295,7 +295,7 @@ test('sandbox checks run outside the channel queue and never fall back to host B
 test('a sandbox check forwards only stdout to the sandbox agent', async t => {
 	const { run, job, runs, store, sandboxFile } = setup(t, () => ({ code: 0, stdout: 'a\0b', stderr: 'private' }));
 	store.ensureDb(sandboxFile);
-	await run({ ...job, mode: 'sandbox', script: 'scripts/test.mjs' });
+	await run({ ...job, mode: 'sandbox', script: 'test.mjs' });
 	assert.equal(runs[0].mode, 'sandbox');
 	assert.match(runs[0].prompt, /^Read\n\n\[.*\]\na\\0b$/);
 });
@@ -313,7 +313,7 @@ test('script-only output goes directly to Discord without mentions or agent proc
 	const { sql, store, run, messages, deliveries, runs, script } = setup(t);
 	script('echo @everyone; echo "[[attach: /example]]"; echo NOTIFY_NONE; echo private >&2', 'direct');
 	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, script, remaining, last_session_id)
-		VALUES ('direct', '123', '', '* * * * *', 'scripts/direct.sh', 2, 'old');`);
+		VALUES ('direct', '123', '', '* * * * *', 'direct.sh', 2, 'old');`);
 	const [job] = store.loadAllJobs();
 	await run(job);
 	await run(job);
@@ -330,7 +330,7 @@ test('a silent standalone script consumes a one-shot even with a whitespace prom
 	const { sql, store, run, runs, messages, script } = setup(t);
 	script('echo " "; echo note >&2', 'quiet');
 	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, script, remaining)
-		VALUES ('quiet', '123', ' \t\n', '* * * * *', 'scripts/quiet.sh', 1);`);
+		VALUES ('quiet', '123', ' \t\n', '* * * * *', 'quiet.sh', 1);`);
 	await run(store.loadAllJobs()[0]);
 	assert.deepEqual(store.loadAllJobs(), []);
 	assert.deepEqual(runs, []);
@@ -343,9 +343,9 @@ test('script-only failures count once and never publish partial output', async t
 	script('printf "%257s" x', 'large');
 	script('exec sleep 3', 'slow');
 	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, script, remaining) VALUES
-		('failed', '123', '', '* * * * *', 'scripts/failed.sh', 1),
-		('large', '123', '', '* * * * *', 'scripts/large.sh', 1),
-		('slow', '123', '', '* * * * *', 'scripts/slow.sh', 1);`);
+		('failed', '123', '', '* * * * *', 'failed.sh', 1),
+		('large', '123', '', '* * * * *', 'large.sh', 1),
+		('slow', '123', '', '* * * * *', 'slow.sh', 1);`);
 	for (const job of store.loadAllJobs().sort((a, b) => a.id.localeCompare(b.id))) await run(job);
 	assert.deepEqual(store.loadAllJobs(), []);
 	assert.deepEqual(runs, []);
@@ -361,7 +361,7 @@ test('a standalone sandbox script runs and updates only its own database', async
 	store.ensureDb(sandboxFile);
 	for (const db of [file, sandboxFile]) {
 		sql(`INSERT INTO jobs (id, channel_id, prompt, cron, script, remaining)
-			VALUES ('same', '123', '', '* * * * *', 'scripts/same.sh', 1);`, db);
+			VALUES ('same', '123', '', '* * * * *', 'same.sh', 1);`, db);
 	}
 	await run(store.loadAllJobs().find(job => job.mode === 'sandbox'));
 	assert.deepEqual(store.loadAllJobs().map(job => job.mode), ['admin']);

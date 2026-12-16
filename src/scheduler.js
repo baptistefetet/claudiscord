@@ -2,7 +2,7 @@ const path = require('node:path');
 const cron = require('node-cron');
 const {
 	AUTHORIZED_USER_ID, JOB_TIMEOUT_MS, ADMIN_USER_HOME, SANDBOX_USER_HOME, STATE_DIR,
-	JOB_SCRIPT_TIMEOUT_MS, JOB_SCRIPT_MAX_BYTES,
+	JOB_SCRIPTS_DIR, JOB_SCRIPT_TIMEOUT_MS, JOB_SCRIPT_MAX_BYTES,
 } = require('./config');
 const { spawnCollect } = require('./spawn');
 const { spawnSandboxScript } = require('./container');
@@ -159,9 +159,9 @@ exec "$@" -- "$file"
 
 function spawnJobScript(job) {
 	const runner = scriptRunner(job);
-	if (!runner) throw new Error('Invalid job script path');
+	if (!runner) throw new Error('Invalid job script name');
 	const home = job.mode === 'admin' ? ADMIN_USER_HOME : SANDBOX_USER_HOME;
-	const file = path.join(home, STATE_DIR, job.script);
+	const file = path.join(home, STATE_DIR, JOB_SCRIPTS_DIR, job.script);
 	const args = ['--noprofile', '--norc', '-c', RUN_SCRIPT, 'job-script', file, ...runner];
 	const options = {
 		label: `Script '${jobKey(job)}'`,
