@@ -85,7 +85,7 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 | `/fork <name> <message>` | New thread continuing a copy of this channel's conversation |
 | `/btw <question>` | Side question answered in reply, from a throwaway copy of this channel's conversation |
 | `/stop` | Stop the running prompt (queued ones start next) |
-| `/status` | Mode, agent, conversation size, runtime status |
+| `/status` | Mode, agent, last request's input tokens and percentage of the effective context window when known, runtime status |
 | `/usage` | Claude and Codex account usage |
 | `/version` | Agent CLI versions (warns on a stale sandbox mount) |
 | `/skills` | Skills of both agents in both environments |

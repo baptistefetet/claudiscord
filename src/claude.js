@@ -173,7 +173,7 @@ function startClaudeLogin(mode) {
  *   - !sessionId -> no flag; Claude allocates an ID and emits it in JSON output.
  * `ephemeral` writes no transcript at all (a /btw aside is never resumed).
  */
-function buildClaudeArgs(prompt, options = {}) {
+function buildClaudeArgs(options = {}) {
 	const {
 		sessionId = null,
 		fork = false,
@@ -194,13 +194,12 @@ function buildClaudeArgs(prompt, options = {}) {
 		args.push('--system-prompt', systemPrompt);
 	}
 
-	args.push('--output-format', 'stream-json', '--verbose');
+	args.push('--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose');
 	args.push('--allowedTools', ALLOWED_TOOLS);
 	args.push('--disallowedTools', DISALLOWED_TOOLS);
 	args.push('--settings', CLAUDE_SETTINGS);
 	if (model) args.push('--model', model);
 	args.push('--effort', REASONING_EFFORT);
-	args.push('--', prompt);
 
 	return args;
 }
@@ -294,9 +293,7 @@ function toolActivity({ name, input }) {
  * for the events with nothing to show. Assembling and shortening the line is
  * the display's job — how much fits is a Discord constraint, not an agent one.
  */
-function claudeProgress(line) {
-	let event;
-	try { event = JSON.parse(line); } catch { return null; }
+function claudeProgress(event) {
 	if (event?.type !== 'assistant' || !Array.isArray(event.message?.content)) return null;
 	// Narration wins over the tool call it sits next to: the agent's own sentence
 	// says why, the tool only says what.
@@ -374,13 +371,26 @@ function inputTokens(usage) {
  * the model last saw it.
  */
 function contextFromEvents(events) {
-	let context = 0;
+	let used = 0;
+	let model;
+	let summary;
 	for (const e of events) {
-		if (e.type !== 'assistant') continue;
+		if (e.type === 'control_response' && e.response?.request_id === 'context') {
+			summary = e.response.response;
+		}
+		if (e.type !== 'assistant' || e.parent_tool_use_id) continue;
 		const turnInput = inputTokens(e.message?.usage);
-		if (turnInput) context = turnInput;
+		if (turnInput) {
+			used = turnInput;
+			model = e.message.model;
+		}
 	}
-	return context || null;
+	if (!used) return null;
+	// maxTokens reflects the configured window even when compaction is off.
+	const limit = summary?.isAutoCompactEnabled === false
+		? lastResultEvent(events)?.modelUsage?.[model]?.contextWindow
+		: summary?.maxTokens;
+	return { used, limit };
 }
 
 /**
@@ -451,7 +461,7 @@ async function executeClaude(prompt, options = {}, env) {
 
 	if (env.precheck) env.precheck();
 
-	const args = buildClaudeArgs(prompt, {
+	const args = buildClaudeArgs({
 		sessionId, fork, ephemeral, systemPrompt, model,
 		extraArgs: env.extraArgs,
 	});
@@ -463,7 +473,21 @@ async function executeClaude(prompt, options = {}, env) {
 	try {
 		result = await env.spawn(args, {
 			cancelKey, timeoutMs, stopInfo,
-			onLine: onProgress ? line => onProgress(claudeProgress(line)) : null,
+			input: JSON.stringify({ type: 'user', message: { role: 'user', content: prompt } }) + '\n',
+			keepStdinOpen: true,
+			onLine(line, stdin) {
+				let event;
+				try { event = JSON.parse(line); } catch { return; }
+				if (event?.type === 'result' && !stdin.writableEnded) {
+					// Claude resolves the auto-compact window on the first response.
+					// Summary uses local counts and adds no conversation turn.
+					stdin.end(ephemeral || !event.num_turns ? undefined : JSON.stringify({
+						type: 'control_request', request_id: 'context',
+						request: { subtype: 'get_context_usage', detail: 'summary' },
+					}) + '\n');
+				}
+				if (onProgress) onProgress(claudeProgress(event));
+			},
 		});
 	} catch (err) {
 		if (env.onSpawnError) env.onSpawnError(err);

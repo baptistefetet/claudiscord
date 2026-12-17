@@ -1,4 +1,6 @@
-const { execFileSync, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 const {
 	CODEX_BIN,
 	CODEX_AVAILABLE,
@@ -6,9 +8,10 @@ const {
 	CONTAINER_NAME,
 	SANDBOX_USER_HOME,
 	SANDBOX_CODEX_HOME,
+	HOST_CODEX_HOME,
 	REASONING_EFFORT,
 } = require('./config');
-const { ensureContainer, isCodexAvailableInContainer } = require('./container');
+const { ensureContainer, isCodexAvailableInContainer, sandboxRunMarker, killContainerRun } = require('./container');
 const { spawnCollect, probeVersion } = require('./spawn');
 const log = require('./logger');
 
@@ -188,10 +191,55 @@ function parseCodexOutput(stdout) {
 		}
 	}
 
-	// No conversation size: `turn.completed.usage` totals every model call of the
-	// turn, and Codex exposes no per-request input, so there is nothing here that
-	// answers "how full is this conversation".
-	return { result, sessionId, context: null };
+	return { result, sessionId };
+}
+
+// turn.completed.usage sums calls. The rollout keeps the last request's input,
+// including cache hits, and the usable window for the model that handled it.
+function rolloutContext(tail, config) {
+	for (const line of tail.split('\n').reverse()) {
+		if (!line.includes('"token_count"') && !line.includes('"compacted"')) continue;
+		let event;
+		try { event = JSON.parse(line); } catch { continue; }
+		if (event?.type === 'compacted') return null;
+		if (event?.type !== 'event_msg' || event.payload?.type !== 'token_count') continue;
+		const info = event.payload.info;
+		// Immediately after compaction Codex puts the new size in total_tokens
+		// with zero input and output, until the next model request.
+		const last = info?.last_token_usage;
+		const used = last?.input_tokens === 0 && last.output_tokens === 0 ? last.total_tokens : last?.input_tokens;
+		if (!Number.isSafeInteger(used) || used <= 0) continue;
+		let limit = info.model_context_window;
+		const percent = config?.model_post_turn_compact_threshold_percent;
+		if (percent > 0 && percent < 100) limit = Math.floor(limit * percent / 100);
+		// A prefix-relative threshold is not a cap on the whole conversation.
+		const cap = config?.model_auto_compact_token_limit;
+		if (config?.model_auto_compact_token_limit_scope !== 'body_after_prefix' && cap > 0 && cap < limit) {
+			limit = cap;
+		}
+		return { used, limit };
+	}
+	return null;
+}
+
+// Read only on /status, including for sessions resumed across bot restarts.
+// Keep the file lookup inside the sandbox for sandbox channels.
+async function getCodexContext(mode, sessionId) {
+	if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)) return null;
+	const sandbox = mode === 'sandbox';
+	const home = sandbox ? SANDBOX_CODEX_HOME : HOST_CODEX_HOME;
+	const cwd = sandbox ? SANDBOX_USER_HOME : ADMIN_USER_HOME;
+	const find = ['find', `${home}/sessions`, '-type', 'f', '-name', `rollout-*-${sessionId}.jsonl`,
+		'-exec', 'tail', '-c', '1048576', '--', '{}', ';', '-quit'];
+	const [cmd, ...args] = sandbox ? ['docker', 'exec', CONTAINER_NAME, ...find] : find;
+	try {
+		const { stdout } = await execFileAsync(cmd, args, { timeout: 5000, encoding: 'buffer' });
+		if (!stdout.length) return null;
+		const { result } = await requestAppServer(mode, 'config/read', { cwd });
+		return rolloutContext(stdout.toString(), result?.config);
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -233,11 +281,13 @@ function spawnCodexAppServer(mode) {
 		if (!isCodexAvailableInContainer()) {
 			throw Object.assign(new Error('CODEX_NOT_AVAILABLE'), { code: 'CODEX_NOT_AVAILABLE' });
 		}
+		const { runId, env } = sandboxRunMarker();
 		return {
 			label: 'codex app-server(sandbox)',
 			child: spawn('docker', [
 				'exec',
 				'-i',
+				...env,
 				'-e', `CODEX_HOME=${SANDBOX_CODEX_HOME}`,
 				'-w', SANDBOX_USER_HOME,
 				CONTAINER_NAME,
@@ -246,15 +296,7 @@ function spawnCodexAppServer(mode) {
 			], {
 				stdio: ['pipe', 'pipe', 'pipe'],
 			}),
-			cleanup: () => {
-				execFileSync('docker', [
-					'exec',
-					CONTAINER_NAME,
-					'sh',
-					'-c',
-					'pkill -f "[c]odex app-server" || true',
-				], { stdio: 'ignore', timeout: 5000 });
-			},
+			cleanup: () => killContainerRun(runId, 'TERM'),
 		};
 	}
 
@@ -520,6 +562,7 @@ const hostCodexEnv = {
 };
 
 module.exports = {
+	getCodexContext,
 	getCodexUsage,
 	getCodexVersion,
 	refreshHostCodexLogin,

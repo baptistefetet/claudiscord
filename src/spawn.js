@@ -34,6 +34,8 @@ function spawnCollect(cmd, args, options = {}) {
 		env,
 		label = 'process',
 		input = null,
+		// A streaming caller closes stdin from onLine after its final request.
+		keepStdinOpen = false,
 		cancelKey = null,
 		killInContainer = null,
 		detached = false,
@@ -60,7 +62,8 @@ function spawnCollect(cmd, args, options = {}) {
 		});
 
 		child.stdin.on('error', () => {});
-		child.stdin.end(input === null ? undefined : input);
+		if (keepStdinOpen) child.stdin.write(input);
+		else child.stdin.end(input === null ? undefined : input);
 
 		let stdout = '';
 		let stderr = '';
@@ -141,7 +144,7 @@ function spawnCollect(cmd, args, options = {}) {
 
 		// A caller's progress line must never take the run down with it.
 		const emitLine = (line) => {
-			try { onLine(line); } catch (err) { log.warn(`${label} onLine failed:`, err.message); }
+			try { onLine(line, child.stdin); } catch (err) { log.warn(`${label} onLine failed:`, err.message); }
 		};
 
 		let pending = '';

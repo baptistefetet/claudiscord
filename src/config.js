@@ -61,9 +61,9 @@ const ADMIN_FILES_DIR = path.join(ADMIN_USER_HOME, STATE_DIR, 'files');
 const SANDBOX_HOST_FILES_DIR = SANDBOX_HOST_HOME ? path.join(SANDBOX_HOST_HOME, STATE_DIR, 'files') : null;
 const SANDBOX_FILES_DIR = path.posix.join(SANDBOX_USER_HOME, STATE_DIR, 'files'); // path seen inside the container (system prompt)
 const SANDBOX_CODEX_HOME = path.posix.join(SANDBOX_USER_HOME, '.codex'); // CODEX_HOME inside the container
-// Host Codex ChatGPT login, which the voice assistant's GPT-Live call rides on
-// (src/live.js) whatever the channel's mode and agent.
-const HOST_CODEX_AUTH_FILE = path.join(process.env.CODEX_HOME || path.join(ADMIN_USER_HOME, '.codex'), 'auth.json');
+const HOST_CODEX_HOME = path.resolve(ADMIN_USER_HOME, process.env.CODEX_HOME || '.codex');
+// GPT-Live uses the host login regardless of the channel's mode and agent.
+const HOST_CODEX_AUTH_FILE = path.join(HOST_CODEX_HOME, 'auth.json');
 
 const CONTAINER_NAME = 'claudiscord-sandbox';
 const DOCKER_IMAGE = 'claudiscord-sandbox';
@@ -172,6 +172,7 @@ module.exports = {
 	SANDBOX_HOST_FILES_DIR,
 	SANDBOX_FILES_DIR,
 	SANDBOX_CODEX_HOME,
+	HOST_CODEX_HOME,
 	HOST_CODEX_AUTH_FILE,
 	STATE_DIR,
 	JOBS_FILENAME,

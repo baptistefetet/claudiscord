@@ -101,7 +101,7 @@ function load() {
 					sessionId,
 					autojoin: entry.autojoin === true,
 					lastName: typeof entry.lastName === 'string' ? entry.lastName : null,
-					context: entry.context || null,
+					context: typeof entry.context === 'number' ? { used: entry.context } : entry.context || null,
 					depotPath: typeof entry.depotPath === 'string' ? entry.depotPath : null,
 					diffGistId: typeof entry.diffGistId === 'string' ? entry.diffGistId : null,
 					forkFrom: typeof entry.forkFrom === 'string' ? entry.forkFrom : null,

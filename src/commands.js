@@ -19,7 +19,7 @@ const {
 	isCodexAvailableInContainer,
 	getSandboxVersions,
 } = require('./container');
-const { getCodexUsage, getCodexVersion } = require('./codex');
+const { getCodexContext, getCodexUsage, getCodexVersion } = require('./codex');
 const { getClaudeUsage, getClaudeVersion } = require('./claude');
 const { handleLogin, finishPendingLogin } = require('./login');
 const { handleShell } = require('./shell');
@@ -335,17 +335,16 @@ async function handleSandbox({ channel, channelId, mode }) {
 	return true;
 }
 
-/**
- * How big the conversation has grown, from what the last turn reported. Empty
- * before the first turn, and after `/new` — there is no conversation to measure.
- */
-function conversationLine(channelId) {
-	const context = sessions.getContext(channelId);
-	if (!context) return '';
-	// Rounding to thousands turns a first short turn into "0k"; below that,
-	// show the count.
-	const tokens = context < 1000 ? `${context}` : `${Math.round(context / 1000)}k`;
-	return `\nConversation: ${tokens} tokens`;
+function conversationLine(context) {
+	const { used, limit } = context || {};
+	if (!Number.isSafeInteger(used) || used <= 0) return '';
+	const tokens = n => {
+		if (n % 1_000_000 === 0) return `${n / 1_000_000}M`;
+		return n < 1000 ? String(n) : `${Math.round(n / 1000)}k`;
+	};
+	const line = `\nConversation: ${tokens(used)}`;
+	if (!Number.isSafeInteger(limit) || limit <= 0) return `${line} tokens`;
+	return `${line} / ${tokens(limit)} tokens (${Math.round(used * 100 / limit)}%)`;
 }
 
 async function handleStatus({ channel, channelId, mode, agent }) {
@@ -356,7 +355,10 @@ async function handleStatus({ channel, channelId, mode, agent }) {
 	const autojoinLine = sessions.getAutojoin(channelId) ? '\nAutojoin: **on**' : '';
 	const depotPath = sessions.getDepotPath(channelId);
 	const depotLine = depotPath ? `\nRepository: \`${depotPath}\`` : '';
-	await channel.send(`Channel mode: **${mode}**\nAgent: **${agent}**${conversationLine(channelId)}${depotLine}${voiceLine}${autojoinLine}${dockerNote}${agentLine}`);
+	const context = agent === 'codex'
+		? await getCodexContext(mode, sessions.getSession(channelId).sessionId || sessions.getForkFrom(channelId))
+		: sessions.getContext(channelId);
+	await channel.send(`Channel mode: **${mode}**\nAgent: **${agent}**${conversationLine(context)}${depotLine}${voiceLine}${autojoinLine}${dockerNote}${agentLine}`);
 	return true;
 }
 
@@ -590,7 +592,7 @@ const COMMANDS = [
 		handler: handleBtw,
 	},
 	{ name: '/stop', help: 'Stop the prompt currently running in this channel', handler: handleStop },
-	{ name: '/status', help: 'Show mode, agent, conversation size and cost, runtime status', handler: handleStatus },
+	{ name: '/status', help: 'Show mode, agent, context usage and runtime status', handler: handleStatus },
 	{ name: '/usage', help: 'Show Claude and Codex usage for the current mode', handler: handleUsage },
 	{ name: '/version', help: 'Show the Claude and Codex CLI versions', handler: handleVersion },
 	{ name: '/skills', help: 'List each agent\'s skills (admin + sandbox)', handler: handleSkills },

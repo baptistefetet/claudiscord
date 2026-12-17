@@ -475,6 +475,8 @@ module.exports = {
 	DOCKER_AVAILABLE,
 	ensureImage,
 	ensureContainer,
+	sandboxRunMarker,
+	killContainerRun,
 	spawnSandboxScript,
 	isClaudeAvailableInContainer,
 	sandboxClaudeEnv,
