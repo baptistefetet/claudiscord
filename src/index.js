@@ -133,12 +133,14 @@ client.on(Events.MessageCreate, async message => {
  * Run a prompt in a channel and post the answer. The message path, /fork for a
  * new thread's first turn, which has no message to react to, /btw and /compact.
  *
- * `aside` (/btw, /compact) is the message anchoring the answer, or a promise of
- * it: the run takes its queue slot before the anchor is posted. It is a turn of
- * its own: never batched, and it never claims the thread starter, which belongs
- * to the session's first real turn. `ephemeral` and `compact`: see executor.js.
+ * /btw and /compact are turns of their own: never batched, and they never claim
+ * the thread starter, which belongs to the session's first real turn. `aside` is
+ * the message their answer replies to, or a promise of it: the run takes its
+ * queue slot before the anchor is posted. A slash /compact has none, its answer
+ * goes to `replyChannel`, the interaction. `ephemeral`, `compact`: see executor.js.
  */
-async function runPrompt(channel, { prompt, shown, userName, react = null, aside = null, ephemeral = false, compact = false }) {
+async function runPrompt(channel, { prompt, shown, userName, react = null, aside = null, replyChannel = null, ephemeral = false, compact = false }) {
+	const solo = ephemeral || compact;
 	const isDM = channel.type === ChannelType.DM;
 	const isPublicThread = channel.type === ChannelType.PublicThread;
 	const channelId = channel.id;
@@ -174,7 +176,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 		const pendingStarter = starterGate.get(channelId);
 		if (pendingStarter) {
 			await pendingStarter;
-		} else if (!aside && !sessions.getSession(channelId).sessionId && sessions.claimStarter(channelId)) {
+		} else if (!solo && !sessions.getSession(channelId).sessionId && sessions.claimStarter(channelId)) {
 			let releaseStarter;
 			starterGate.set(channelId, new Promise(r => { releaseStarter = r; }));
 			try {
@@ -201,8 +203,8 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 	// delete them in a DM), so they are echoed right before the merged answer.
 	const item = { prompt, shown, reaction: null };
 	const open = batches.get(channelId);
-	if (aside) {
-		// Closed, so a message typed after the aside queues behind it.
+	if (solo) {
+		// Closed, so a message typed after this turn queues behind it.
 		if (open) batches.delete(channelId);
 	} else if (open && open.agent === agent && open.mode === mode) {
 		item.reaction = react?.().catch(() => null) || null;
@@ -213,7 +215,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 	const anchor = aside && Promise.resolve(aside);
 	if (anchor) react = () => anchor.then(m => m?.react(WAIT_EMOJI));
 	if (batch.waited) item.reaction = react?.().catch(() => null) || null;
-	if (!aside) batches.set(channelId, batch);
+	if (!solo) batches.set(channelId, batch);
 	const previousDelivery = lastDelivery.get(channelId) || Promise.resolve();
 	let delivered;
 	const delivery = new Promise(resolve => { delivered = resolve; });
@@ -224,8 +226,8 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 			reaction?.then(r => r?.users.remove(client.user.id)).catch(() => {});
 		}
 		batch.ready = previousDelivery;
-		// An aside's question is already shown by the message it replies to.
-		if (batch.waited && !aside) {
+		// A solo turn's command is already shown next to its answer.
+		if (batch.waited && !solo) {
 			const quoted = batch.items
 				.map(i => i.shown.split('\n').map(line => `> ${line}`).join('\n'))
 				.join('\n\n');
@@ -263,24 +265,18 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 			? { reply: { messageReference: message, failIfNotExists: false }, allowedMentions: { repliedUser: false } }
 			: undefined;
 	};
-	// A slash /compact turns its own message into its outcome. False when that
-	// message is the user's (text path) or cannot be edited.
-	const editAside = async (text) => {
-		const message = compact && await anchor;
-		if (message?.author?.id !== client.user.id) return false;
-		return message.edit(text).then(() => true, () => false);
-	};
 	let stopTyping = null;
 	const progress = startProgressReporter(channel);
 	try {
-		stopTyping = startTypingIndicator(channel);
+		// An interaction has its own "thinking" placeholder.
+		stopTyping = replyChannel ? () => {} : startTypingIndicator(channel);
 		const result = await executePrompt(agent, mode, takeBatch, {
 			...promptOptions,
 			ephemeral,
 			compact,
 			requireSession: compact,
 			stopInfo: compact ? { label: 'the compaction' } : undefined,
-			onProgress: progress.update,
+			onProgress: compact ? null : progress.update,
 		});
 		await batch.ready;
 
@@ -295,7 +291,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 		const responseText = compact
 			? 'Conversation compacted.'
 			: result.result || (result.files.length ? '' : `Empty response from ${agentLabel}.`);
-		if (!await editAside(responseText)) await sendChunked(channel, responseText, await replyTo(), result.files);
+		await sendChunked(replyChannel || channel, responseText, await replyTo(), result.files);
 	} catch (err) {
 		if (stopTyping) stopTyping();
 
@@ -311,10 +307,9 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 		} else if (err.code === 'CODEX_NOT_AUTHENTICATED') {
 			errMsg = 'Codex authentication failed. Select Codex in this channel and run `/login`.';
 		} else if (err.code === 'CANCELLED') {
-			// `/stop` answers for itself, once the process is really gone.
-			errMsg = null;
-			await batch.ready;
-			await editAside('Compaction stopped.');
+			// `/stop` answers for itself, once the process is really gone. Only an
+			// interaction still needs its reply.
+			errMsg = replyChannel ? 'Compaction stopped.' : null;
 		} else if (err.code === 'SESSION_REQUIRED') {
 			errMsg = compact ? 'No conversation to compact here.' : 'No conversation here yet — send it as a normal message.';
 		} else if (err.code === 'CHANNEL_CONTEXT_CHANGED') {
@@ -326,7 +321,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 			errMsg = `${agentLabel} error: ${err.message?.slice(0, 300) || 'unknown'}`;
 		}
 		await batch.ready;
-		if (errMsg && !await editAside(errMsg)) await channel.send({ ...await replyTo(), content: errMsg }).catch(e => log.error('Failed to send error message:', e));
+		if (errMsg) await sendChunked(replyChannel || channel, errMsg, await replyTo()).catch(e => log.error('Failed to send error message:', e));
 	} finally {
 		progress.clear();
 		delivered();

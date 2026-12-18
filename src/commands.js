@@ -133,8 +133,9 @@ async function handleUsage({ channel, mode }) {
  *
  * One message, sent once the process is actually gone rather than when the
  * signal goes out — the callers whose run was cancelled stay quiet about it so
- * this is the only reply. The killed run rejects as CANCELLED, so the channel
- * session survives and the next message resumes the conversation.
+ * this is the only reply, except a slash /compact, which still owes its own. The
+ * killed run rejects as CANCELLED, so the channel session survives and the next
+ * message resumes the conversation.
  */
 async function handleStop({ channel, channelId }) {
 	const run = stopRun(channelId);
@@ -524,45 +525,40 @@ async function handleFork({ channel, channelId, options }) {
 }
 
 /**
- * Run a turn of its own whose answer is anchored to the command, queued like
- * any message.
+ * /btw <question>: an aside answered in reply, from an ephemeral copy of this
+ * channel's session (executor.js), so the session itself never sees it. Queued
+ * like any message, so it never copies a turn still being written.
  */
-async function runAside({ message, channel, channelId }, shown, prompt, options) {
+async function handleBtw({ message, channel, channelId, options }) {
+	const question = options?.question?.trim();
+	if (!question) {
+		await channel.send('Usage: `/btw <question>`');
+		return true;
+	}
 	// Text path: the user's message. Slash path: the command's own reply, so the
 	// answer does not depend on the interaction token outliving the queue wait.
 	// Handed over unawaited, so the run queues before any message typed meanwhile.
-	const aside = message || channel.send(shown).catch(() => null);
+	const aside = message || channel.send(question.length > 1900 ? `${question.slice(0, 1900)}…` : question).catch(() => null);
+	// In the user turn, not the system prompt, so the prompt cache still matches.
+	const prompt = `[/btw side question — this exchange is discarded after your answer: answer it, take no action]\n\n${question}`;
 	// Never the slash proxy, whose sends go to the interaction: the same cache
 	// lookup as interaction.channel. Not awaited, like /fork.
 	const target = message ? message.channel : getClient().channels.cache.get(channelId);
-	promptRunner(target, prompt, { ...options, aside }).catch(err => log.error('Aside failed:', err.message || err));
+	promptRunner(target, prompt, { aside, ephemeral: true }).catch(err => log.error('Btw prompt failed:', err.message || err));
 	await aside;
 	return true;
 }
 
 /**
- * /btw <question>: an aside answered from an ephemeral copy of this channel's
- * session (executor.js), so the session itself never sees it. Its queue slot
- * keeps it from copying a turn still being written.
- */
-async function handleBtw(context) {
-	const question = context.options?.question?.trim();
-	if (!question) {
-		await context.channel.send('Usage: `/btw <question>`');
-		return true;
-	}
-	const shown = question.length > 1900 ? `${question.slice(0, 1900)}…` : question;
-	// In the user turn, not the system prompt, so the prompt cache still matches.
-	const prompt = `[/btw side question — this exchange is discarded after your answer: answer it, take no action]\n\n${question}`;
-	return runAside(context, shown, prompt, { ephemeral: true });
-}
-
-/**
  * /compact: the agent replaces this channel's conversation with a summary, same
- * session. On the slash path, the outcome then replaces the message shown here.
+ * session. Awaited, unlike /btw: on the slash path the outcome is the command's
+ * only reply, deferred if slow, since editing a posted message would mark it
+ * "(edited)".
  */
-function handleCompact(context) {
-	return runAside(context, 'Compacting the conversation…', '/compact', { compact: true });
+async function handleCompact({ message, channel, channelId }) {
+	const realChannel = getClient().channels.cache.get(channelId) || channel;
+	await promptRunner(realChannel, '/compact', { compact: true, aside: message, replyChannel: message ? null : channel });
+	return true;
 }
 
 async function handleRestart({ channel }) {
