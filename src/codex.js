@@ -16,6 +16,14 @@ const { spawnCollect, probeVersion } = require('./spawn');
 const log = require('./logger');
 
 const CODEX_APP_SERVER_TIMEOUT_MS = 10000;
+const APP_SERVER_HANDSHAKE = [
+	{
+		method: 'initialize',
+		id: 0,
+		params: { clientInfo: { name: 'claudiscord', title: 'Claudiscord', version: '2.0.0' } },
+	},
+	{ method: 'initialized', params: {} },
+];
 const CODEX_LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 const CODEX_LOGIN_URL_TIMEOUT_MS = 15 * 1000;
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
@@ -276,6 +284,10 @@ function isCodexAuthError(stdout = '', stderr = '') {
 		|| output.includes('token expired');
 }
 
+function jsonLines(...messages) {
+	return messages.map(message => JSON.stringify(message) + '\n').join('');
+}
+
 function spawnCodexAppServer(mode) {
 	if (mode === 'sandbox') {
 		if (!isCodexAvailableInContainer()) {
@@ -400,21 +412,7 @@ function requestAppServer(mode, method, params) {
 			finish({ reason: 'error' });
 		});
 
-		child.stdin.write([
-			{
-				method: 'initialize',
-				id: 0,
-				params: {
-					clientInfo: {
-						name: 'claudiscord',
-						title: 'Claudiscord',
-						version: '2.0.0',
-					},
-				},
-			},
-			{ method: 'initialized', params: {} },
-			{ method, id: 1, params },
-		].map(message => JSON.stringify(message)).join('\n') + '\n');
+		child.stdin.write(jsonLines(...APP_SERVER_HANDSHAKE, { method, id: 1, params }));
 	});
 }
 
@@ -455,6 +453,65 @@ async function refreshHostCodexLogin() {
 }
 
 /**
+ * Compact a session in place. `codex exec` cannot, so this drives an App Server,
+ * spawned like a prompt to stay stoppable. The thread settings mirror
+ * buildCodexArgs so the request can match the prompt cache.
+ */
+async function compactCodex({ sessionId, systemPrompt, model, cancelKey, stopInfo }, env) {
+	if (env.precheck) env.precheck();
+	log.info(`${env.label}: compact ${sessionId}`);
+
+	let turn = null;
+	let error = null;
+	let execution;
+	try {
+		execution = await env.spawn(['app-server'], {
+			cancelKey, stopInfo,
+			keepStdinOpen: true,
+			input: jsonLines(...APP_SERVER_HANDSHAKE, {
+				method: 'thread/resume',
+				id: 1,
+				params: {
+					threadId: sessionId,
+					model,
+					developerInstructions: systemPrompt,
+					config: { model_reasoning_effort: REASONING_EFFORT },
+					approvalPolicy: 'never',
+					sandbox: 'danger-full-access',
+					excludeTurns: true,
+				},
+			}),
+			onLine(line, stdin) {
+				let event;
+				try { event = JSON.parse(line); } catch { return; }
+				if (event.error && event.id !== undefined) error = event.error.message || 'compaction failed';
+				else if (event.id === 1) {
+					stdin.write(jsonLines({ method: 'thread/compact/start', id: 2, params: { threadId: sessionId } }));
+				} else if (event.method === 'turn/completed') {
+					turn = event.params.turn;
+					error = turn.error?.message;
+				}
+				// The server exits once its stdin closes.
+				if (error || turn) stdin.end();
+			},
+		});
+	} catch (err) {
+		if (env.onSpawnError) env.onSpawnError(err);
+		throw err;
+	}
+	if (turn?.status === 'completed') return { result: '', sessionId };
+
+	if (env.isUnavailable && env.isUnavailable(execution)) {
+		throw Object.assign(new Error('CODEX_NOT_AVAILABLE'), { code: 'CODEX_NOT_AVAILABLE' });
+	}
+	error ||= execution.stderr.slice(-500) || 'compaction failed';
+	if (isCodexAuthError(error)) {
+		throw Object.assign(new Error('CODEX_NOT_AUTHENTICATED'), { code: 'CODEX_NOT_AUTHENTICATED' });
+	}
+	throw new Error(error);
+}
+
+/**
  * Execute Codex in the given environment (host or sandbox). The `env` descriptor
  * abstracts where/how the process runs and the environment-specific error
  * mapping:
@@ -468,6 +525,7 @@ async function refreshHostCodexLogin() {
  * CODEX_NOT_AUTHENTICATED (previously only the host path detected it).
  */
 async function executeCodex(prompt, options = {}, env) {
+	if (options.compact) return compactCodex(options, env);
 	const {
 		sessionId = null,
 		fork = false,

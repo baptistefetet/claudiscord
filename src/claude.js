@@ -385,7 +385,9 @@ function contextFromEvents(events) {
 			model = e.message.model;
 		}
 	}
-	if (!used) return null;
+	// A compaction has no request of its own in the stream: take the local count,
+	// unknown if missing, but not maxTokens, which is wrong until a first response.
+	if (!used) return hasCompacted(events) ? { used: summary?.totalTokens } : null;
 	// maxTokens reflects the configured window even when compaction is off.
 	const limit = summary?.isAutoCompactEnabled === false
 		? lastResultEvent(events)?.modelUsage?.[model]?.contextWindow
@@ -393,12 +395,16 @@ function contextFromEvents(events) {
 	return { used, limit };
 }
 
+function hasCompacted(events) {
+	return events.some(e => e.type === 'system' && e.subtype === 'compact_boundary');
+}
+
 /**
  * Turn a finished spawn result ({ stdout, stderr, code }) into the parsed
  * { result, sessionId }, or throw a tagged error. Parses the stream-json
  * stdout once and derives session id, final text and error text from it.
  */
-function finalizeClaudeResult(result, label) {
+function finalizeClaudeResult(result, label, compact) {
 	const events = parseStreamJsonEvents(result.stdout);
 	const sessionId = sessionIdFromEvents(events);
 	const resultEvent = lastResultEvent(events);
@@ -414,6 +420,9 @@ function finalizeClaudeResult(result, label) {
 			context: contextFromEvents(events),
 		});
 	}
+
+	// A refused or failed compaction still ends as a success, its reason as the result.
+	if (compact && !hasCompacted(events)) throw new Error(resultEvent?.result || 'compaction failed');
 
 	if (!resultEvent) {
 		log.warn(`${label}: no result event in stream-json output`);
@@ -447,6 +456,7 @@ async function executeClaude(prompt, options = {}, env) {
 		sessionId = null,
 		fork = false,
 		ephemeral = false,
+		compact = false,
 		systemPrompt = null,
 		model = null,
 		cancelKey = null,
@@ -481,7 +491,7 @@ async function executeClaude(prompt, options = {}, env) {
 				if (event?.type === 'result' && !stdin.writableEnded) {
 					// Claude resolves the auto-compact window on the first response.
 					// Summary uses local counts and adds no conversation turn.
-					stdin.end(ephemeral || !event.num_turns ? undefined : JSON.stringify({
+					stdin.end(ephemeral || !(event.num_turns || compact) ? undefined : JSON.stringify({
 						type: 'control_request', request_id: 'context',
 						request: { subtype: 'get_context_usage', detail: 'summary' },
 					}) + '\n');
@@ -501,7 +511,7 @@ async function executeClaude(prompt, options = {}, env) {
 	if (result.code !== 0 && env.isUnavailable && env.isUnavailable(result)) {
 		throw Object.assign(new Error('CLAUDE_NOT_AVAILABLE'), { code: 'CLAUDE_NOT_AVAILABLE' });
 	}
-	return finalizeClaudeResult(result, env.label);
+	return finalizeClaudeResult(result, env.label, compact);
 }
 
 // Host environment: run the `claude` binary directly under the admin home.

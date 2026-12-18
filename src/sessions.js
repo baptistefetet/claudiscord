@@ -262,11 +262,13 @@ function setSessionId(channelId, sessionId) {
 /**
  * Record the conversation size the turn that just finished reported — a
  * snapshot, replaced each turn, not an accumulation. Persisted so it survives a
- * restart alongside the conversation it describes.
+ * restart alongside the conversation it describes. A Claude compaction omits
+ * `limit`, which keeps the last known one.
  */
 function setContext(channelId, context) {
 	if (!context) return;
-	ensureChannel(channelId).context = context;
+	const entry = ensureChannel(channelId);
+	entry.context = { ...entry.context, ...context };
 	persist();
 }
 

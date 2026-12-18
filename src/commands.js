@@ -524,28 +524,42 @@ async function handleFork({ channel, channelId, options }) {
 }
 
 /**
- * /btw <question>: an aside answered in reply, from an ephemeral copy of this
- * channel's session (executor.js), so the session itself never sees it. Queued
- * like any message, so it never copies a turn still being written.
+ * Run a turn of its own whose answer replies to the command, queued like any
+ * message.
  */
-async function handleBtw({ message, channel, channelId, options }) {
-	const question = options?.question?.trim();
-	if (!question) {
-		await channel.send('Usage: `/btw <question>`');
-		return true;
-	}
+async function runAside({ message, channel, channelId }, shown, prompt, options) {
 	// Text path: the user's message. Slash path: the command's own reply, so the
 	// answer does not depend on the interaction token outliving the queue wait.
 	// Handed over unawaited, so the run queues before any message typed meanwhile.
-	const anchor = message || channel.send(question.length > 1900 ? `${question.slice(0, 1900)}…` : question).catch(() => null);
-	// In the user turn, not the system prompt, so the prompt cache still matches.
-	const prompt = `[/btw side question — this exchange is discarded after your answer: answer it, take no action]\n\n${question}`;
+	const aside = message || channel.send(shown).catch(() => null);
 	// Never the slash proxy, whose sends go to the interaction: the same cache
 	// lookup as interaction.channel. Not awaited, like /fork.
 	const target = message ? message.channel : getClient().channels.cache.get(channelId);
-	promptRunner(target, prompt, anchor).catch(err => log.error('Btw prompt failed:', err.message || err));
-	await anchor;
+	promptRunner(target, prompt, { ...options, aside }).catch(err => log.error('Aside failed:', err.message || err));
+	await aside;
 	return true;
+}
+
+/**
+ * /btw <question>: an aside answered from an ephemeral copy of this channel's
+ * session (executor.js), so the session itself never sees it. Its queue slot
+ * keeps it from copying a turn still being written.
+ */
+async function handleBtw(context) {
+	const question = context.options?.question?.trim();
+	if (!question) {
+		await context.channel.send('Usage: `/btw <question>`');
+		return true;
+	}
+	const shown = question.length > 1900 ? `${question.slice(0, 1900)}…` : question;
+	// In the user turn, not the system prompt, so the prompt cache still matches.
+	const prompt = `[/btw side question — this exchange is discarded after your answer: answer it, take no action]\n\n${question}`;
+	return runAside(context, shown, prompt, { ephemeral: true });
+}
+
+/** /compact: the agent replaces this channel's conversation with a summary, same session. */
+function handleCompact(context) {
+	return runAside(context, 'Compacting the conversation…', '/compact', { compact: true });
 }
 
 async function handleRestart({ channel }) {
@@ -591,6 +605,7 @@ const COMMANDS = [
 		options: [{ name: 'question', description: 'The side question' }],
 		handler: handleBtw,
 	},
+	{ name: '/compact', help: 'Summarize this channel\'s conversation to shrink its context', handler: handleCompact },
 	{ name: '/stop', help: 'Stop the prompt currently running in this channel', handler: handleStop },
 	{ name: '/status', help: 'Show mode, agent, context usage and runtime status', handler: handleStatus },
 	{ name: '/usage', help: 'Show Claude and Codex usage for the current mode', handler: handleUsage },

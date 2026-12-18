@@ -131,14 +131,14 @@ client.on(Events.MessageCreate, async message => {
 
 /**
  * Run a prompt in a channel and post the answer. The message path, /fork for a
- * new thread's first turn, which has no message to react to, and /btw.
+ * new thread's first turn, which has no message to react to, /btw and /compact.
  *
- * `aside` (/btw) is the message the answer replies to, or a promise of it: the
- * run takes its queue slot before the anchor is posted. It is ephemeral
- * (executor.js) and a turn of its own: never batched, and it never claims the
- * thread starter, which belongs to the session's first real turn.
+ * `aside` (/btw, /compact) is the message the answer replies to, or a promise of
+ * it: the run takes its queue slot before the anchor is posted. It is a turn of
+ * its own: never batched, and it never claims the thread starter, which belongs
+ * to the session's first real turn. `ephemeral` and `compact`: see executor.js.
  */
-async function runPrompt(channel, { prompt, shown, userName, react = null, aside = null }) {
+async function runPrompt(channel, { prompt, shown, userName, react = null, aside = null, ephemeral = false, compact = false }) {
 	const isDM = channel.type === ChannelType.DM;
 	const isPublicThread = channel.type === ChannelType.PublicThread;
 	const channelId = channel.id;
@@ -267,7 +267,14 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 	const progress = startProgressReporter(channel);
 	try {
 		stopTyping = startTypingIndicator(channel);
-		const result = await executePrompt(agent, mode, takeBatch, { ...promptOptions, ephemeral: Boolean(aside), onProgress: progress.update });
+		const result = await executePrompt(agent, mode, takeBatch, {
+			...promptOptions,
+			ephemeral,
+			compact,
+			requireSession: compact,
+			stopInfo: compact ? { label: 'the compaction' } : undefined,
+			onProgress: progress.update,
+		});
 		await batch.ready;
 
 		stopTyping();
@@ -278,7 +285,9 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 		progress.clear();
 
 		const agentLabel = agent === 'codex' ? 'Codex' : 'Claude Code';
-		const responseText = result.result || (result.files.length ? '' : `Empty response from ${agentLabel}.`);
+		const responseText = compact
+			? 'Conversation compacted.'
+			: result.result || (result.files.length ? '' : `Empty response from ${agentLabel}.`);
 		await sendChunked(channel, responseText, await replyTo(), result.files);
 	} catch (err) {
 		if (stopTyping) stopTyping();
@@ -298,7 +307,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 			// `/stop` answers for itself, once the process is really gone.
 			errMsg = null;
 		} else if (err.code === 'SESSION_REQUIRED') {
-			errMsg = 'No conversation here yet — send it as a normal message.';
+			errMsg = compact ? 'No conversation to compact here.' : 'No conversation here yet — send it as a normal message.';
 		} else if (err.code === 'CHANNEL_CONTEXT_CHANGED') {
 			errMsg = 'Channel mode or agent changed while your message(s) were waiting. Send again.';
 		} else if (err.message === 'Docker is not installed on this host') {
@@ -495,12 +504,12 @@ async function start() {
 	sessions.load();
 	// After load(), which rebuilds entries in place and must not trigger cleanups.
 	sessions.onSessionCleared(scheduler.handleSessionCleared);
-	// Only the authorized user can trigger a /fork or /btw, so the prompt is theirs.
-	setPromptRunner(async (channel, prompt, aside = null) => {
+	// Only the authorized user can trigger these commands, so the prompt is theirs.
+	setPromptRunner(async (channel, prompt, options = {}) => {
 		// Cache first (the interaction just cached them), so the run queues at once.
 		const user = client.users.cache.get(config.AUTHORIZED_USER_ID)
 			|| await client.users.fetch(config.AUTHORIZED_USER_ID);
-		await runPrompt(channel, { prompt, shown: prompt, userName: user.displayName || user.username, aside });
+		await runPrompt(channel, { prompt, shown: prompt, userName: user.displayName || user.username, ...options });
 	});
 	if (DOCKER_AVAILABLE) {
 		try { ensureImage(); } catch (err) { log.warn('ensureImage failed:', err.message); }

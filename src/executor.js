@@ -29,6 +29,9 @@ const { AGENT_MODELS, JOB_TIMEOUT_MS } = require('./config');
  *
  * `ephemeral` (/btw) runs on a copy of the channel's session that neither the
  * CLI nor the channel keeps: nothing is persisted, even on error.
+ *
+ * `compact` (/compact) makes the agent summarize its session in place; `prompt`
+ * is then the CLI's own `/compact`.
  */
 function executePrompt(agent, mode, prompt, options = {}) {
 	const {

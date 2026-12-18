@@ -18,7 +18,9 @@ function load(name, result, stubs = {}) {
 const { executeClaude, contextFromEvents } = load('claude', '{ executeClaude, contextFromEvents }', {
 	'./logger': { info() {} },
 });
-const { rolloutContext, getCodexContext } = load('codex', '{ rolloutContext, getCodexContext }');
+const { rolloutContext, getCodexContext, executeCodex } = load('codex', '{ rolloutContext, getCodexContext, executeCodex }', {
+	'./logger': { info() {} },
+});
 const conversationLine = load('commands', 'conversationLine');
 
 test('Claude asks for its effective window after the answer, without another turn', async () => {
@@ -51,6 +53,49 @@ test('Claude asks for its effective window after the answer, without another tur
 	assert.equal(result.result, prompt);
 	assert.equal(result.sessionId, 'abc');
 	assert.equal(conversationLine(result.context), '\nConversation: 120k / 400k tokens (30%)');
+});
+
+test('Claude reports the size left by a compaction, and fails when none happened', async () => {
+	const { spawnCollect } = load('spawn', 'module.exports', { './queue': require('../src/queue') });
+	const compact = (events) => executeClaude('/compact', { systemPrompt: 'system', sessionId: 'abc', compact: true, timeoutMs: 3000 }, {
+		spawn: (args, opts) => spawnCollect(process.execPath, ['-e', `
+			const send = event => console.log(JSON.stringify(event));
+			require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+				const e = JSON.parse(line);
+				if (e.type === 'user') ${JSON.stringify(events)}.forEach(send);
+				else send({ type: 'control_response', response: { request_id: e.request_id,
+					response: { totalTokens: 19000, maxTokens: 1000000 } } });
+			});
+		`], opts),
+	});
+	const result = { type: 'result', num_turns: 0, session_id: 'abc', result: '' };
+	const { context } = await compact([{ type: 'system', subtype: 'compact_boundary' }, result]);
+	assert.deepEqual(context, { used: 19000 });
+	await assert.rejects(compact([{ ...result, result: 'Not enough messages to compact.' }]), /Not enough messages/);
+});
+
+test('Codex compacts through the App Server and waits for the end of the turn', async () => {
+	const { spawnCollect } = load('spawn', 'module.exports', { './queue': require('../src/queue') });
+	const compact = (turn, resumed = { result: {} }) => executeCodex('/compact', { systemPrompt: 'system', sessionId: 'abc', compact: true }, {
+		spawn: (args, opts) => {
+			assert.deepEqual(args, ['app-server']);
+			return spawnCollect(process.execPath, ['-e', `
+				const send = event => console.log(JSON.stringify(event));
+				require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+					const { id, method, params } = JSON.parse(line);
+					if (method === 'thread/resume') send({ id, ...${JSON.stringify(resumed)} });
+					if (method !== 'thread/compact/start') return;
+					send({ id, result: {} });
+					send({ method: 'turn/completed', params: { threadId: params.threadId, turn: ${JSON.stringify(turn)} } });
+				});
+			`], { ...opts, timeoutMs: 3000 });
+		},
+	});
+	assert.deepEqual(await compact({ status: 'completed', error: null }), { result: '', sessionId: 'abc' });
+	await assert.rejects(compact({ status: 'failed', error: { message: 'usage limit' } }), /usage limit/);
+	await assert.rejects(compact({ status: 'interrupted', error: null }), /compaction failed/);
+	await assert.rejects(compact(null, { error: { message: 'no rollout found' } }), /no rollout found/);
+	await assert.rejects(compact(null, { error: { message: '' } }), /compaction failed/);
 });
 
 test('Claude respects custom and disabled compaction, ignores subagents and never guesses a limit', () => {
