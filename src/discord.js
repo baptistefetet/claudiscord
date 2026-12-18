@@ -70,9 +70,9 @@ function splitMessage(text, maxLength = DISCORD_MAX_MSG_LENGTH) {
  * `options` (e.g. allowedMentions) applies to every message. Only the first one
  * notifies: the rest belongs to the same answer.
  *
- * `files` (`{ name, data }`, attached by an agent) follow the text, 10 per
- * message as Discord allows. A rejected batch (over the server's size limit, say)
- * is reported in its place.
+ * `files` (`{ name, data }`, attached by an agent) go with the end of the text, 10
+ * per message as Discord allows. A rejected batch (over the server's size limit,
+ * say) is reported in its place, and never costs the text.
  */
 async function sendChunked(channel, text, options, files = []) {
 	let silent = null;
@@ -80,17 +80,20 @@ async function sendChunked(channel, text, options, files = []) {
 		await channel.send({ ...options, ...silent, ...payload });
 		silent = SILENT;
 	};
-	if (text) {
-		for (const chunk of splitMessage(text, 1900)) await send({ content: chunk });
-	}
+	const chunks = text ? splitMessage(text, 1900) : [];
+	// Same message as the first files: Discord shows a silent one apart.
+	let content = files.length ? chunks.pop() : undefined;
+	for (const chunk of chunks) await send({ content: chunk });
 	for (let i = 0; i < files.length; i += 10) {
 		const batch = files.slice(i, i + 10);
 		try {
-			await send({ files: batch.map(f => ({ attachment: f.data, name: f.name })) });
+			await send({ content, files: batch.map(f => ({ attachment: f.data, name: f.name })) });
 		} catch (err) {
+			if (content) await send({ content });
 			const names = batch.map(f => `\`${f.name}\``).join(', ').slice(0, 1500);
 			await send({ content: `📎 ${names} not sent: ${err.message.slice(0, 200)}` });
 		}
+		content = undefined;
 	}
 }
 
