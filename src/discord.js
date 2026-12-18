@@ -1,6 +1,9 @@
-const { Client, Events, GatewayIntentBits, Partials, ChannelType } = require('discord.js');
+const { Client, Events, GatewayIntentBits, Partials, ChannelType, MessageFlags } = require('discord.js');
 const { DISCORD_TOKEN, DISCORD_MAX_MSG_LENGTH, TYPING_INTERVAL_MS, PROGRESS_EDIT_MS, PROGRESS_MAX } = require('./config');
 const log = require('./logger');
+
+// Send options for a message that must not trigger a push or desktop notification.
+const SILENT = { flags: MessageFlags.SuppressNotifications };
 
 function resolveChannelName(channel) {
 	if (channel.type === ChannelType.DM) {
@@ -64,25 +67,29 @@ function splitMessage(text, maxLength = DISCORD_MAX_MSG_LENGTH) {
  * Send `text` to a channel object, transparently splitting it to stay under
  * Discord's per-message limit (1900 leaves a margin below the 2000 hard cap).
  * Centralizes chunking so callers never deal with message-size limits themselves.
- * `options` (e.g. allowedMentions) applies to every chunk.
+ * `options` (e.g. allowedMentions) applies to every message. Only the first one
+ * notifies: the rest belongs to the same answer.
  *
  * `files` (`{ name, data }`, attached by an agent) follow the text, 10 per
  * message as Discord allows. A rejected batch (over the server's size limit, say)
  * is reported in its place.
  */
 async function sendChunked(channel, text, options, files = []) {
+	let silent = null;
+	const send = async (payload) => {
+		await channel.send({ ...options, ...silent, ...payload });
+		silent = SILENT;
+	};
 	if (text) {
-		for (const chunk of splitMessage(text, 1900)) {
-			await channel.send(options ? { ...options, content: chunk } : chunk);
-		}
+		for (const chunk of splitMessage(text, 1900)) await send({ content: chunk });
 	}
 	for (let i = 0; i < files.length; i += 10) {
 		const batch = files.slice(i, i + 10);
 		try {
-			await channel.send({ ...options, files: batch.map(f => ({ attachment: f.data, name: f.name })) });
+			await send({ files: batch.map(f => ({ attachment: f.data, name: f.name })) });
 		} catch (err) {
 			const names = batch.map(f => `\`${f.name}\``).join(', ').slice(0, 1500);
-			await channel.send(`📎 ${names} not sent: ${err.message.slice(0, 200)}`);
+			await send({ content: `📎 ${names} not sent: ${err.message.slice(0, 200)}` });
 		}
 	}
 }
@@ -121,8 +128,8 @@ function deleteMessage(message) {
 }
 
 /**
- * Live activity line for a running prompt: one message, edited in place, gone
- * once the answer is ready. Returns `{ update, clear }`.
+ * Live activity line for a running prompt: one silent message, edited in place,
+ * gone once the answer is ready. Returns `{ update, clear }`.
  *
  * Edits are throttled and fire-and-forget — a dropped or rate-limited progress
  * line must never disturb the run it is describing. `update(null)` is a no-op,
@@ -146,7 +153,7 @@ function startProgressReporter(channel, { typing = true } = {}) {
 		// clear could not delete what did not exist yet.
 		const op = message
 			? message.edit(text)
-			: channel.send(text).then(m => {
+			: channel.send({ ...SILENT, content: text }).then(m => {
 				message = m;
 				if (done) { deleteMessage(message); message = null; return; }
 				// Posting clears the channel's typing indicator, and the next
@@ -183,4 +190,4 @@ function startTypingIndicator(channel) {
 	return () => clearInterval(interval);
 }
 
-module.exports = { createClient, getClient, login, splitMessage, sendChunked, sendToChannel, startTypingIndicator, startProgressReporter, resolveChannelName };
+module.exports = { SILENT, createClient, getClient, login, splitMessage, sendChunked, sendToChannel, startTypingIndicator, startProgressReporter, resolveChannelName };

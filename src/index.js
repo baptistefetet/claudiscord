@@ -9,7 +9,7 @@ const sessions = require('./sessions');
 const { ensureImage, DOCKER_AVAILABLE } = require('./container');
 const { executePrompt } = require('./executor');
 const { isBusy } = require('./queue');
-const { createClient, login, splitMessage, sendChunked, startTypingIndicator, startProgressReporter, resolveChannelName } = require('./discord');
+const { SILENT, createClient, login, splitMessage, sendChunked, startTypingIndicator, startProgressReporter, resolveChannelName } = require('./discord');
 const { handleCommand, dispatchSlashCommand, getRegisteredCommands, setPromptRunner } = require('./commands');
 const { transcribeVoiceMessage } = require('./stt');
 const { leaveVoice, handleVoiceStateUpdate, scanAutojoinOnBoot } = require('./voice');
@@ -82,7 +82,7 @@ client.on(Events.MessageCreate, async message => {
 			const chunks = splitMessage(`🎙️ ${prompt}`, config.DISCORD_MAX_MSG_LENGTH - spacer.length);
 			chunks[chunks.length - 1] += spacer;
 			for (const chunk of chunks) {
-				try { await channel.send(chunk); } catch { break; }
+				try { await channel.send({ ...SILENT, content: chunk }); } catch { break; }
 			}
 		} catch (err) {
 			log.error('STT failed:', err.message);
@@ -101,7 +101,7 @@ client.on(Events.MessageCreate, async message => {
 		try {
 			const saved = await saveUploads([...message.attachments.values()], uploadMode);
 			const list = saved.map(n => `\`${n}\``).join(', ');
-			await channel.send(`📎 Received ${saved.length} file(s): ${list}`).catch(() => {});
+			await channel.send({ ...SILENT, content: `📎 Received ${saved.length} file(s): ${list}` }).catch(() => {});
 			// Paths as the agent sees them, so it reads the file instead of
 			// searching for the name.
 			const dir = uploadMode === 'sandbox' ? SANDBOX_FILES_DIR : ADMIN_FILES_DIR;
@@ -233,7 +233,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 				.join('\n\n');
 			// No mentions: the user's text already pinged once.
 			batch.ready = previousDelivery
-				.then(() => sendChunked(channel, `📨\n${quoted}`, { allowedMentions: { parse: [] } }))
+				.then(() => sendChunked(channel, `📨\n${quoted}`, { ...SILENT, allowedMentions: { parse: [] } }))
 				.catch(err => log.warn(`Batch echo failed: ${err.message}`));
 		}
 		return batch.items.map(i => i.prompt).join('\n\n');
@@ -352,26 +352,27 @@ function makeInteractionResponder(interaction) {
 	// 15-min token can expire while a command waits in an execution queue. The
 	// fallback only loses the "used /command" grouping. Resolves to the posted
 	// Message, or null when there is none to return; can reject, like channel.send.
-	const send = async (text) => {
-		if (broken) return realChannel.send(text);
+	const send = async (message) => {
+		const payload = typeof message === 'string' ? { content: message } : message;
+		if (broken) return realChannel.send(payload);
 		try {
 			if (!acked) {
 				acked = true;
 				clearTimeout(deferTimer);
-				const response = await interaction.reply({ content: text, withResponse: true });
+				const response = await interaction.reply({ ...payload, withResponse: true });
 				firstFilled = true;
 				return response.resource?.message || null;
 			}
 			if (deferPromise) await deferPromise;   // let an in-flight defer settle first
-			if (broken) return realChannel.send(text);
+			if (broken) return realChannel.send(payload);
 			if (deferred && !firstFilled) {
 				firstFilled = true;
-				return await interaction.editReply({ content: text });
+				return await interaction.editReply(payload);
 			}
-			return await interaction.followUp({ content: text });
+			return await interaction.followUp(payload);
 		} catch (err) {
 			broken = true;
-			return realChannel.send(text).catch(() => null);
+			return realChannel.send(payload).catch(() => null);
 		}
 	};
 
