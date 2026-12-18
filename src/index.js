@@ -313,6 +313,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 		} else if (err.code === 'CANCELLED') {
 			// `/stop` answers for itself, once the process is really gone.
 			errMsg = null;
+			await batch.ready;
 			await editAside('Compaction stopped.');
 		} else if (err.code === 'SESSION_REQUIRED') {
 			errMsg = compact ? 'No conversation to compact here.' : 'No conversation here yet — send it as a normal message.';
@@ -337,7 +338,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 // Routes a handler's channel.send() calls onto one non-ephemeral interaction
 // response: first send → reply, later ones → follow-ups. A 2 s timer defers so
 // Discord's 3 s ack window holds, without a "thinking" placeholder on fast
-// commands. The 15-min token lifetime bounds a command's runtime.
+// commands.
 function makeInteractionResponder(interaction) {
 	const realChannel = interaction.channel;
 	let acked = false;        // an initial response (reply or defer) was sent
@@ -354,8 +355,8 @@ function makeInteractionResponder(interaction) {
 
 	// Falls back to a plain channel message once the interaction is unusable: the
 	// 15-min token can expire while a command waits in an execution queue. The
-	// fallback only loses the "used /command" grouping — output is never dropped.
-	// Resolves to the posted Message, like channel.send (null if all failed).
+	// fallback only loses the "used /command" grouping. Resolves to the posted
+	// Message, or null when there is none to return; can reject, like channel.send.
 	const send = async (text) => {
 		if (broken) return realChannel.send(text);
 		try {
