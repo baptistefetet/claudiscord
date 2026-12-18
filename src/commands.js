@@ -524,8 +524,8 @@ async function handleFork({ channel, channelId, options }) {
 }
 
 /**
- * Run a turn of its own whose answer replies to the command, queued like any
- * message.
+ * Run a turn of its own whose answer is anchored to the command, queued like
+ * any message.
  */
 async function runAside({ message, channel, channelId }, shown, prompt, options) {
 	// Text path: the user's message. Slash path: the command's own reply, so the
@@ -557,7 +557,10 @@ async function handleBtw(context) {
 	return runAside(context, shown, prompt, { ephemeral: true });
 }
 
-/** /compact: the agent replaces this channel's conversation with a summary, same session. */
+/**
+ * /compact: the agent replaces this channel's conversation with a summary, same
+ * session. On the slash path, the outcome then replaces the message shown here.
+ */
 function handleCompact(context) {
 	return runAside(context, 'Compacting the conversation…', '/compact', { compact: true });
 }

@@ -133,7 +133,7 @@ client.on(Events.MessageCreate, async message => {
  * Run a prompt in a channel and post the answer. The message path, /fork for a
  * new thread's first turn, which has no message to react to, /btw and /compact.
  *
- * `aside` (/btw, /compact) is the message the answer replies to, or a promise of
+ * `aside` (/btw, /compact) is the message anchoring the answer, or a promise of
  * it: the run takes its queue slot before the anchor is posted. It is a turn of
  * its own: never batched, and it never claims the thread starter, which belongs
  * to the session's first real turn. `ephemeral` and `compact`: see executor.js.
@@ -263,6 +263,13 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 			? { reply: { messageReference: message, failIfNotExists: false }, allowedMentions: { repliedUser: false } }
 			: undefined;
 	};
+	// A slash /compact turns its own message into its outcome. False when that
+	// message is the user's (text path) or cannot be edited.
+	const editAside = async (text) => {
+		const message = compact && await anchor;
+		if (message?.author?.id !== client.user.id) return false;
+		return message.edit(text).then(() => true, () => false);
+	};
 	let stopTyping = null;
 	const progress = startProgressReporter(channel);
 	try {
@@ -288,7 +295,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 		const responseText = compact
 			? 'Conversation compacted.'
 			: result.result || (result.files.length ? '' : `Empty response from ${agentLabel}.`);
-		await sendChunked(channel, responseText, await replyTo(), result.files);
+		if (!await editAside(responseText)) await sendChunked(channel, responseText, await replyTo(), result.files);
 	} catch (err) {
 		if (stopTyping) stopTyping();
 
@@ -306,6 +313,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 		} else if (err.code === 'CANCELLED') {
 			// `/stop` answers for itself, once the process is really gone.
 			errMsg = null;
+			await editAside('Compaction stopped.');
 		} else if (err.code === 'SESSION_REQUIRED') {
 			errMsg = compact ? 'No conversation to compact here.' : 'No conversation here yet — send it as a normal message.';
 		} else if (err.code === 'CHANNEL_CONTEXT_CHANGED') {
@@ -317,7 +325,7 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 			errMsg = `${agentLabel} error: ${err.message?.slice(0, 300) || 'unknown'}`;
 		}
 		await batch.ready;
-		if (errMsg) await channel.send({ ...await replyTo(), content: errMsg }).catch(e => log.error('Failed to send error message:', e));
+		if (errMsg && !await editAside(errMsg)) await channel.send({ ...await replyTo(), content: errMsg }).catch(e => log.error('Failed to send error message:', e));
 	} finally {
 		progress.clear();
 		delivered();
