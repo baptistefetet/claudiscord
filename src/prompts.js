@@ -130,8 +130,6 @@ posted to the chat, and the voice model says the gist of it aloud.
 // scheduled run gets it inlined.
 const SCHEDULING_DOC = `# Scheduling a job
 
-**Create a job only if the user explicitly requests or approves it.**
-
 Jobs are rows in a SQLite database read by Claudiscord's scheduler.
 Inserting a row in \`jobs\` schedules it automatically. Claudiscord reloads the schedule
 at startup and after each prompt or job.
@@ -186,6 +184,7 @@ Start each call with \`.timeout 5000\` exactly once. Use arguments or a quoted h
 as below. Mixing them can silently skip stdin. Double apostrophes inside SQL strings.
 Prefer one statement. Wrap read-then-write operations in \`BEGIN IMMEDIATE; ... COMMIT;\`.
 
+- Create a job only if the user explicitly requests or approves it.
 - Copy \`channel_id\` and \`channel_name\` from your instructions. \`description\` and
   \`created\` (ISO date) are optional. Never edit \`last_run\` or \`last_session_id\`.
 - Give each job a fresh \`id\` (letters, digits, hyphens, underscores). Keep it on \`UPDATE\`.
