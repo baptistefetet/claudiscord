@@ -130,6 +130,8 @@ posted to the chat, and the voice model says the gist of it aloud.
 // scheduled run gets it inlined.
 const SCHEDULING_DOC = `# Scheduling a job
 
+**Create a job only if the user explicitly requests or approves it.**
+
 Jobs are rows in a SQLite database read by Claudiscord's scheduler.
 Inserting a row in \`jobs\` schedules it automatically. Claudiscord reloads the schedule
 at startup and after each prompt or job.
