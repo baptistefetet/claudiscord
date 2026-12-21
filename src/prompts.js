@@ -186,7 +186,6 @@ Start each call with \`.timeout 5000\` exactly once. Use arguments or a quoted h
 as below. Mixing them can silently skip stdin. Double apostrophes inside SQL strings.
 Prefer one statement. Wrap read-then-write operations in \`BEGIN IMMEDIATE; ... COMMIT;\`.
 
-- Create a job only if the user explicitly requests or approves it.
 - Copy \`channel_id\` and \`channel_name\` from your instructions. \`description\` and
   \`created\` (ISO date) are optional. Never edit \`last_run\` or \`last_session_id\`.
 - Give each job a fresh \`id\` (letters, digits, hyphens, underscores). Keep it on \`UPDATE\`.
@@ -219,7 +218,7 @@ SQL
 
 ## Replies
 
-Describe the job and its timing to the user. Keep database fields and cron syntax internal.
+Keep database fields and cron syntax internal.
 
 Agent replies go to the channel. Always reply unless the job's own prompt explicitly
 requests silence and its condition is met. Only then put \`NOTIFY_NONE\` alone on the
