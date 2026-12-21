@@ -62,6 +62,8 @@ Execution model:
 - For recurring or delayed work, use ONLY the Discord scheduling system described below.
   FORBIDDEN: \`setTimeout\`, \`setInterval\`, sleep-loops, \`crontab\`, \`at\`, systemd timers,
   any non-Discord scheduler.
+- Create Discord jobs only with explicit user approval, never for application logic,
+  and always report what runs and when in your final reply.
 
 {{#admin}}
 Admin mode (host execution):
