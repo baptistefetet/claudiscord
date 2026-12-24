@@ -119,6 +119,7 @@ When you reset a conversation with `/new` or switch agents or modes, Claudiscord
 | `SANDBOX_HOME` | Host dir mounted as `/home/claude`; enables sandbox mode |
 | `GROQ_API_KEY` | Voice message transcription |
 | `STT_MODEL` / `STT_LANGUAGE` | Whisper model / language (default `whisper-large-v3`, `fr`) |
+| `GPT_LIVE_MODEL` | Requested voice model (default `gpt-live-1.1-codex`). ChatGPT may ignore this setting. |
 | `GPT_LIVE_VOICE` | Voice assistant voice (default `cove`) |
 | `GITHUB_TOKEN` | PAT with `gist` scope, required by `/diff` |
 

@@ -9,8 +9,8 @@ const log = require('./logger');
 const { refreshHostCodexLogin } = require('./codex');
 
 /**
- * GPT-Live call on the ChatGPT subscription (`gpt-live-1.1-codex`), the route the
- * Codex CLI uses. Undocumented wire, validated empirically:
+ * GPT-Live call on the ChatGPT subscription via the Codex CLI's realtime endpoint.
+ * Undocumented wire, validated empirically:
  *   - call creation: POST {sdp, session} with the host Codex OAuth token → SDP answer,
  *     call id in `Location`. Input audio MUST go over WebRTC (RTP Opus 48 kHz):
  *     the sideband rejects `session.input_audio.append`.
@@ -22,7 +22,6 @@ const { refreshHostCodexLogin } = require('./codex');
 
 const CALL_URL = 'https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas';
 const SIDEBAND_URL = 'wss://api.openai.com/v1/live/';
-const MODEL = 'gpt-live-1.1-codex';
 const FRAME_MS = 20;
 const FRAME_SAMPLES = 960; // 20 ms at 48 kHz
 // Discord's own 20 ms Opus silence packet — sent on every tick the user is silent.
@@ -193,7 +192,7 @@ async function openLiveCall({ instructions, onAudio, onEvent, onClose }) {
 			body: JSON.stringify({
 				sdp: pc.localDescription.sdp,
 				session: {
-					model: MODEL,
+					model: config.GPT_LIVE_MODEL,
 					instructions,
 					initial_items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: instructions }] }],
 					audio: { output: { voice: config.GPT_LIVE_VOICE } },
