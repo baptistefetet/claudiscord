@@ -252,10 +252,16 @@ Effort: low (identity, hardening) to high (broker, split harness). Value: high.
 
 Study agentes.chat's implementation for corrections sent while an agent works:
 
-- **Claude** (`apps/server/runner/brain.ts`): keep stdin open with
-  `--input-format stream-json`, inject user messages with UUIDs and check the
-  CLI's steering capabilities. Confirm reads through `command_lifecycle`
-  (`started`) and `user_message_uuids`.
+- **Claude** (`apps/server/runner/brain.ts`): `claude.js` already runs with
+  `--input-format stream-json` and keeps stdin open until the first `result`
+  (`keepStdinOpen`). Write user messages with UUIDs to it and confirm reads
+  through `command_lifecycle` (`started`) and `user_message_uuids`. Claude reads
+  them between tool calls; a running tool is not interrupted. Close stdin only
+  once every message sent has been read: one arriving after the `result` starts
+  another turn in the same process, with its own `result`.
+  Not `SendMessage` / the session's inbox socket: the message is presented as
+  coming from another session, not the user, can be held then dropped depending
+  on permission modes, and does not cross the container boundary.
 - **Codex** (`apps/server/runner/brain-codex-app.ts`): execute through
   `app-server`, send `turn/steer` with `expectedTurnId` and
   `clientUserMessageId`, confirm reads through `userMessage` items. Urgent
@@ -264,8 +270,10 @@ Study agentes.chat's implementation for corrections sent while an agent works:
   delivered and read messages; return unconfirmed messages to the inbox when
   the turn ends. Keep a FIFO fallback when live delivery is unavailable.
 
-Requires adapting `spawn.js` (stdin currently closes immediately), the agent
-adapters and incoming-message routing while preserving per-channel ordering.
+Requires a `steer()` beside `stop()` in the run registry (`queue.js`,
+`spawn.js`), the agent adapters and incoming-message routing, while preserving
+per-channel ordering. Claude first, as a small change; Codex needs the move from
+`codex exec` to `app-server`, and keeps the FIFO until then.
 
 ## 12. Uploads directory cleanup
 
