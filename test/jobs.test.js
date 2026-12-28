@@ -62,7 +62,7 @@ function setup(t, spawnSandboxScript) {
 	stubs['./sessions'] = sessions;
 	stubs['./jobs-store'] = store;
 	stubs['./spawn'] = load('spawn', stubs);
-	const { run, reloadJobs, handleSessionCleared } = load('scheduler', stubs, '{ run: executeJob, ...module.exports }');
+	const { run, start, stop, reloadJobs, handleSessionCleared } = load('scheduler', stubs, '{ run: executeJob, ...module.exports }');
 	sessions.onSessionCleared(handleSessionCleared);
 	const sql = (query, db = file) => execFileSync('sqlite3', ['-bail', db, '.timeout 5000', query], {
 		encoding: 'utf8', stdio: 'pipe',
@@ -72,7 +72,7 @@ function setup(t, spawnSandboxScript) {
 		writeFileSync(`${scripts}/${id}.${ext}`, source);
 		return `${id}.${ext}`;
 	}
-	return { file, sandboxFile, scripts, sandboxScripts, script, store, sessions, sql, run, reloadJobs, job, runs, messages, deliveries };
+	return { file, sandboxFile, scripts, sandboxScripts, script, store, sessions, sql, run, start, stop, reloadJobs, job, runs, messages, deliveries };
 }
 
 test('a session reset removes only the matching jobs and their scripts across both databases', t => {
@@ -115,6 +115,18 @@ test('a restart preserves jobs and pending script cleanup', t => {
 	store.ensureDb(file);
 	assert.deepEqual(store.loadAllJobs(), []);
 	assert.equal(existsSync(scripts + '/check.sh'), false);
+});
+
+test('a restart does not repeat a job that finished in the current minute', async t => {
+	t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T10:00:35Z') });
+	const { sql, start, stop, runs } = setup(t);
+	sql(`INSERT INTO jobs (id, channel_id, prompt, cron, last_run) VALUES
+		('finished', '123', 'Finished', '* * * * *', '2026-01-01T10:00:05.000Z'),
+		('due', '123', 'Due', '* * * * *', '2026-01-01T09:59:05.000Z');`);
+	start();
+	t.after(stop);
+	await new Promise(setImmediate);
+	assert.deepEqual(runs.map(r => r.prompt), ['Due']);
 });
 
 test('loading an invalid script never turns a conditional job into an unconditional prompt', t => {

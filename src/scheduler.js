@@ -425,6 +425,9 @@ function tick() {
 
 function start() {
 	reloadJobs();
+	// A restart must not repeat a job that already finished this minute. A run it
+	// killed was never recorded, so that one can still start again.
+	for (const [key, { job }] of scheduled) if (job.lastRun) lastRunMinutes.set(key, job.lastRun.slice(0, 16));
 	if (!ticker) {
 		ticker = setInterval(tick, TICK_MS);
 		tick(); // evaluate the current minute now; setInterval's first call is one TICK_MS away
