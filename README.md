@@ -9,7 +9,7 @@ A single-user Discord bot that drives [Claude Code](https://docs.anthropic.com/e
 
 - **One conversation per channel**: each channel, DM or thread has its own session, mode and agent. The channel topic is injected as standing context. Prompts are queued per channel, and different channels run in parallel.
 - **Live progress** of the running prompt, which can be stopped without losing the conversation.
-- **Model selection** with `/model` for each conversation. Codex defaults to `astra` (`gpt-6.3-astra`) and also supports `sol` (`gpt-6.2-sol`). Claude defaults to `opus` and also supports `sonnet`. Reasoning effort is `xhigh`.
+- **Model selection** with `/model` for each conversation. Codex defaults to `astra` and also supports `sol`. Claude defaults to `opus` and also supports `sonnet`. Reasoning effort is `xhigh`.
 - **Scheduled jobs.** Ask “Check disk usage every morning and alert me only if it exceeds 90%.” Alerts go to the channel where you asked. Checks can run as often as once a minute.
 - **Repository diff**: each channel can point at a git repository, whose uncommitted changes are published on demand as a secret gist.
 - **Voice**: voice messages are transcribed (Groq Whisper). In voice channels, a realtime voice assistant (GPT-Live, on your ChatGPT subscription) holds the conversation and hands tasks to the channel's agent.
