@@ -94,7 +94,7 @@ it to {{filesPath}} first, without overwriting an existing file.
 
 --- Scheduling ---
 Use scheduled jobs for reminders, follow-ups and recurring checks. Scripts can run
-alone or decide whether to run the agent. Split agent work longer than one hour across jobs.
+alone or decide whether to run the agent.
 {{#interactive}}
 Before creating, changing or reporting on a job, read {{schedulingDocPath}} — it holds the
 storage location, the schema and the notification rules.
@@ -176,7 +176,7 @@ Choose independently of job type. Always use \`isolated=1\` during live voice ca
 - **Script only** counts every attempt. With \`remaining=1\` even silence or failure ends the job.
 - **Script + prompt** skips the agent on a blank or failed check, preserving
   \`remaining\` and \`last_run\`. Use \`remaining=1\` to wait for the first match.
-- **Agent runs** count even on failure, timeout or silence. \`/stop\` cancels a running
+- **Agent runs** count even on failure or silence. \`/stop\` cancels a running
   agent without consuming a run. It cannot stop scripts.
 
 ## 4. Save, edit or stop

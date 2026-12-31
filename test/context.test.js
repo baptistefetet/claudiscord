@@ -44,20 +44,20 @@ test('Claude asks for its effective window after the answer, without another tur
 		});
 	`;
 	const prompt = '-Hello\n"world"';
-	const result = await executeClaude(prompt, { systemPrompt: 'system', timeoutMs: 3000 }, {
+	const result = await executeClaude(prompt, { systemPrompt: 'system' }, {
 		spawn: (args, opts) => {
 			assert.equal(args[args.indexOf('--input-format') + 1], 'stream-json');
-			return spawnCollect(process.execPath, ['-e', cli], opts);
+			return spawnCollect(process.execPath, ['-e', cli], { ...opts, timeoutMs: 3000 });
 		},
 	});
 	assert.equal(result.result, prompt);
 	assert.equal(result.sessionId, 'abc');
-	assert.equal(conversationLine(result.context), '\nConversation: 120k / 400k tokens (30%)');
+	assert.equal(conversationLine(result.context), '\nLast measured context: 120k / 400k tokens (30%)');
 });
 
 test('Claude reports the size left by a compaction, and fails when none happened', async () => {
 	const { spawnCollect } = load('spawn', 'module.exports', { './queue': require('../src/queue') });
-	const compact = (events) => executeClaude('/compact', { systemPrompt: 'system', sessionId: 'abc', compact: true, timeoutMs: 3000 }, {
+	const compact = (events) => executeClaude('/compact', { systemPrompt: 'system', sessionId: 'abc', compact: true }, {
 		spawn: (args, opts) => spawnCollect(process.execPath, ['-e', `
 			const send = event => console.log(JSON.stringify(event));
 			require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
@@ -66,7 +66,7 @@ test('Claude reports the size left by a compaction, and fails when none happened
 				else send({ type: 'control_response', response: { request_id: e.request_id,
 					response: { totalTokens: 19000, maxTokens: 1000000 } } });
 			});
-		`], opts),
+		`], { ...opts, timeoutMs: 3000 }),
 	});
 	const result = { type: 'result', num_turns: 0, session_id: 'abc', result: '' };
 	const { context } = await compact([{ type: 'system', subtype: 'compact_boundary' }, result]);
@@ -104,12 +104,12 @@ test('Claude respects custom and disabled compaction, ignores subagents and neve
 		{ type: 'assistant', parent_tool_use_id: 'tool', message: { usage: { input_tokens: 17 } } },
 		{ type: 'result', modelUsage: { main: { contextWindow: 1000000 } } },
 	];
-	assert.equal(conversationLine(contextFromEvents(events)), '\nConversation: 85k tokens');
+	assert.equal(conversationLine(contextFromEvents(events)), '\nLast measured context: 85k tokens');
 	const summary = { isAutoCompactEnabled: true, maxTokens: 340000 };
 	events.push({ type: 'control_response', response: { request_id: 'context', response: summary } });
 	assert.equal(contextFromEvents(events).limit, 340000);
 	summary.isAutoCompactEnabled = false;
-	assert.equal(conversationLine(contextFromEvents(events)), '\nConversation: 85k / 1M tokens (9%)');
+	assert.equal(conversationLine(contextFromEvents(events)), '\nLast measured context: 85k / 1M tokens (9%)');
 });
 
 function count(input, window = 258400, total = input) {
@@ -122,7 +122,7 @@ function count(input, window = 258400, total = input) {
 
 test('Codex uses the last request and only applies caps covering the full context', () => {
 	const tail = [count(420, 475000), count(118974), '{"type":"token_count"'].join('\n');
-	assert.equal(conversationLine(rolloutContext(tail)), '\nConversation: 119k / 258k tokens (46%)');
+	assert.equal(conversationLine(rolloutContext(tail)), '\nLast measured context: 119k / 258k tokens (46%)');
 	const config = { model_auto_compact_token_limit: 180000 };
 	assert.equal(rolloutContext(tail, config).limit, 180000);
 	config.model_auto_compact_token_limit_scope = 'body_after_prefix';
@@ -135,7 +135,7 @@ test('Codex handles compaction, missing limits and empty sessions', async () => 
 	const tail = count(244451) + '\n{"type":"compacted"}\n';
 	assert.equal(rolloutContext(tail), null);
 	assert.equal(rolloutContext(tail + count(0, 258400, 25405)).used, 25405);
-	assert.equal(conversationLine(rolloutContext(count(850, null))), '\nConversation: 850 tokens');
+	assert.equal(conversationLine(rolloutContext(count(850, null))), '\nLast measured context: 850 tokens');
 	assert.equal(conversationLine(await getCodexContext('admin', null)), '');
 	assert.equal(await getCodexContext('sandbox', '*'), null);
 });

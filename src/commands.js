@@ -9,6 +9,7 @@ const {
 	SANDBOX_HOST_HOME,
 	CLAUDE_AVAILABLE,
 	CODEX_AVAILABLE,
+	AGENT_MODELS,
 	AUTHORIZED_USER_ID,
 } = require('./config');
 const sessions = require('./sessions');
@@ -289,7 +290,7 @@ function isAgentAvailable(agent, mode) {
 	return mode === 'admin' ? CLAUDE_AVAILABLE : isClaudeAvailableInContainer();
 }
 
-// Context-mutating commands (mode/agent switch, session reset) are refused while
+// Context-mutating commands (mode/agent/model switch, session reset) are refused while
 // an execution is in flight on this channel: queuing prompts is useful, silently
 // mutating the context a running prompt or job depends on is not.
 async function rejectIfChannelBusy(channel, channelId) {
@@ -303,6 +304,18 @@ async function handleNew({ channel, channelId }) {
 	sessions.clearChannel(channelId);
 	await restartVoiceCall(channelId);
 	await channel.send('Session reset for this channel.');
+	return true;
+}
+
+async function handleModel({ channel, channelId, agent, options }) {
+	if (await rejectIfChannelBusy(channel, channelId)) return true;
+	const name = options?.name?.trim().toLowerCase();
+	if (!sessions.setModel(channelId, name)) {
+		const choices = Object.keys(AGENT_MODELS[agent].ids).map(m => `\`/model ${m}\``);
+		await channel.send(`Invalid model for **${agent}**. Use ${choices.join(' or ')}.`);
+		return true;
+	}
+	await channel.send(`Session model set to **${name}**.`);
 	return true;
 }
 
@@ -343,7 +356,7 @@ function conversationLine(context) {
 		if (n % 1_000_000 === 0) return `${n / 1_000_000}M`;
 		return n < 1000 ? String(n) : `${Math.round(n / 1000)}k`;
 	};
-	const line = `\nConversation: ${tokens(used)}`;
+	const line = `\nLast measured context: ${tokens(used)}`;
 	if (!Number.isSafeInteger(limit) || limit <= 0) return `${line} tokens`;
 	return `${line} / ${tokens(limit)} tokens (${Math.round(used * 100 / limit)}%)`;
 }
@@ -356,10 +369,11 @@ async function handleStatus({ channel, channelId, mode, agent }) {
 	const autojoinLine = sessions.getAutojoin(channelId) ? '\nAutojoin: **on**' : '';
 	const depotPath = sessions.getDepotPath(channelId);
 	const depotLine = depotPath ? `\nRepository: \`${depotPath}\`` : '';
+	const model = sessions.getModel(channelId);
 	const context = agent === 'codex'
 		? await getCodexContext(mode, sessions.getSession(channelId).sessionId || sessions.getForkFrom(channelId))
 		: sessions.getContext(channelId);
-	await channel.send(`Channel mode: **${mode}**\nAgent: **${agent}**${conversationLine(context)}${depotLine}${voiceLine}${autojoinLine}${dockerNote}${agentLine}`);
+	await channel.send(`Channel mode: **${mode}**\nAgent: **${agent}** (${model})${conversationLine(context)}${depotLine}${voiceLine}${autojoinLine}${dockerNote}${agentLine}`);
 	return true;
 }
 
@@ -369,7 +383,7 @@ const VOICE_LOGIN_REQUIRED = 'Voice mode rides on the host Codex ChatGPT login �
  * /voice — toggle the voice assistant in a guild voice channel (typed in its
  * text-in-voice chat). Requires the host Codex ChatGPT login (GPT-Live call).
  */
-async function handleVoice({ channel, channelId, agent }) {
+async function handleVoice({ channel, channelId }) {
 	if (!isVoiceModeAvailable()) {
 		await channel.send(VOICE_LOGIN_REQUIRED);
 		return true;
@@ -394,7 +408,7 @@ async function handleVoice({ channel, channelId, agent }) {
 		// session must never outlive the token.
 		const realChannel = getClient().channels.cache.get(channelId) || channel;
 		await joinVoice(realChannel);
-		await channel.send(`🎙️ Voice assistant joined **${resolveChannelName(channel)}** (mode **${sessions.getMode(channelId)}**, agent **${agent}**). Just talk — interrupt me any time; tasks run through the channel's agent and their results land here too. Send \`/voice\` again to stop.`);
+		await channel.send(`🎙️ Voice assistant joined **${resolveChannelName(channel)}** (mode **${sessions.getMode(channelId)}**, agent **${sessions.getAgent(channelId)}**, model **${sessions.getModel(channelId)}**). Just talk — interrupt me any time; tasks run through the channel's agent and their results land here too. Send \`/voice\` again to stop.`);
 	} catch (err) {
 		log.error('voice join error:', err.message);
 		await channel.send(`Voice join failed: ${err.message?.slice(0, 300) || 'unknown'}`);
@@ -467,8 +481,7 @@ async function handleAgent({ channel, channelId, content, mode, agent }) {
 // progress, delivery), which this module cannot depend on.
 let promptRunner = null;
 
-// `/btw <question>`: the one text command with an argument, so matched by prefix.
-const BTW_TEXT = /^\/btw(?:\s+([\s\S]*))?$/;
+const TEXT_ARGUMENT = /^(\/btw|\/model)\s+([\s\S]+)$/;
 
 function quoteBlock(text) {
 	const quoted = text.split('\n').map(line => `> ${line}`).join('\n');
@@ -583,12 +596,18 @@ async function handleRestart({ channel }) {
  *   - helpOnly:      excluded from slash registration and registry dispatch
  *                    (e.g. the `!` shell, matched by prefix before the registry).
  *   - options:       slash-command options, all required strings
- *                    ({ name, description, maxLength? }); the text path passes none.
+ *                    ({ name, description, maxLength? }).
  *   - handler:       ({ message, channel, channelId, content, mode, agent, options })
  *                    => Promise<boolean>.
  */
 const COMMANDS = [
-	{ name: '/new', help: 'Reset session for this channel (new conversation)', handler: handleNew },
+	{ name: '/new', help: 'Start a new conversation with the default model', handler: handleNew },
+	{
+		name: '/model',
+		help: 'Change the model for this conversation',
+		options: [{ name: 'name', description: 'Codex (astra or sol) or Claude (opus or sonnet)' }],
+		handler: handleModel,
+	},
 	{
 		name: '/fork',
 		help: 'Fork this channel\'s session into a new thread',
@@ -606,7 +625,7 @@ const COMMANDS = [
 	},
 	{ name: '/compact', help: 'Summarize this channel\'s conversation to shrink its context', handler: handleCompact },
 	{ name: '/stop', help: 'Stop the prompt currently running in this channel', handler: handleStop },
-	{ name: '/status', help: 'Show mode, agent, context usage and runtime status', handler: handleStatus },
+	{ name: '/status', help: 'Show mode, agent, model, context usage and runtime status', handler: handleStatus },
 	{ name: '/usage', help: 'Show Claude and Codex usage for the current mode', handler: handleUsage },
 	{ name: '/version', help: 'Show the Claude and Codex CLI versions', handler: handleVersion },
 	{ name: '/skills', help: 'List each agent\'s skills (admin + sandbox)', handler: handleSkills },
@@ -648,8 +667,12 @@ async function handleCommand(message) {
 		if (!command) return false;
 		return handleShell(channel, mode, command);
 	}
-	const btw = content.match(BTW_TEXT);
-	if (btw) return runCommand({ channel, channelId, name: '/btw', mode, agent, message, options: { question: btw[1] } });
+	const match = content.match(TEXT_ARGUMENT);
+	if (match) {
+		const [, name, value] = match;
+		const options = name === '/btw' ? { question: value } : { name: value };
+		return runCommand({ channel, channelId, name, mode, agent, message, options });
+	}
 
 	// Registry dispatch (single source of truth, shared with the slash path via
 	// runCommand). An unknown command → runCommand returns false → the message is
@@ -659,7 +682,7 @@ async function handleCommand(message) {
 
 /** Whether `name` is a dispatchable command, `!shell` included. */
 function isCommand(name) {
-	return name.startsWith('!') || BTW_TEXT.test(name) || COMMANDS.some(c => !c.helpOnly && c.name === name);
+	return name.startsWith('!') || TEXT_ARGUMENT.test(name) || COMMANDS.some(c => !c.helpOnly && c.name === name);
 }
 
 /**

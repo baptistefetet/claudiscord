@@ -254,7 +254,6 @@ async function runPrompt(channel, { prompt, shown, userName, react = null, aside
 			isDM,
 			channelAgent: agent,
 		}),
-		tier: 'high',
 	};
 
 	// Unthreaded when the anchor failed or was deleted meanwhile. No ping, like

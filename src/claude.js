@@ -460,7 +460,6 @@ async function executeClaude(prompt, options = {}, env) {
 		systemPrompt = null,
 		model = null,
 		cancelKey = null,
-		timeoutMs = 0,
 		stopInfo,
 		onProgress = null,
 	} = options;
@@ -482,7 +481,7 @@ async function executeClaude(prompt, options = {}, env) {
 	let result;
 	try {
 		result = await env.spawn(args, {
-			cancelKey, timeoutMs, stopInfo,
+			cancelKey, stopInfo,
 			input: JSON.stringify({ type: 'user', message: { role: 'user', content: prompt } }) + '\n',
 			keepStdinOpen: true,
 			onLine(line, stdin) {
@@ -503,8 +502,6 @@ async function executeClaude(prompt, options = {}, env) {
 		if (env.onSpawnError) env.onSpawnError(err);
 		const events = parseStreamJsonEvents(err.stdout);
 		err.sessionId = sessionIdFromEvents(events);
-		// Covers a cancelled or timed-out run: whatever it emitted before dying
-		// still counts.
 		err.context = contextFromEvents(events);
 		throw err;
 	}

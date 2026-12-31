@@ -11,11 +11,7 @@ const VERSION_TIMEOUT_MS = 10_000;
  * Spawn a command with stdout/stderr collection, resolving on exit.
  * Returns { stdout, stderr, code }.
  *
- * Unbounded unless `timeoutMs` says otherwise: only the operator knows how long
- * a given prompt should take, so an interactive run ends when it ends, or when
- * `/stop` ends it. Scheduled runs pass a deadline instead — nobody is watching
- * them. A run past its deadline rejects with code TIMEOUT rather than
- * CANCELLED, so a failure is not read as a decision.
+ * Only job scripts set `timeoutMs` and `maxOutputBytes`. Agent runs are unbounded.
  *
  * `cancelKey` (a channelId) publishes the run to `queue.js` so `/stop` can reach
  * it; a cancelled run rejects with code CANCELLED, carrying the output produced

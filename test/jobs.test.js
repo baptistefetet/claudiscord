@@ -233,6 +233,7 @@ test('blank output leaves a one-shot pending until a check returns data', async 
 	await run(read());
 	assert.match(runs[0].prompt, /^Read\n\n\[.*untrusted.*\]\nfirst\nsecond\n$/);
 	assert.equal(runs[0].options.sessionId, null);
+	assert.equal(runs[0].options.scheduled, true);
 	assert.equal(existsSync(scripts + '/once.sh'), false);
 	assert.equal(read(), undefined);
 });
@@ -245,6 +246,7 @@ test('a live session gets data without the service environment or Bash source', 
 	assert.match(runs[0].prompt, /^\[scheduled job .*\n\nRead\n\n\[.*\]\nok\n$/);
 	assert.equal(runs[0].options.channelId, job.channelId);
 	assert.equal(runs[0].options.requireSession, true);
+	assert.equal(runs[0].options.scheduled, true);
 });
 
 test('an unconditional job passes the original prompt unchanged', async t => {

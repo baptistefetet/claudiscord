@@ -9,12 +9,12 @@ Write `README.md` for people installing, configuring and using Claudiscord. Upda
 ```
 Discord message (DM, guild channel, thread, text-in-voice)
   -> authorized user only (AUTHORIZED_USER_ID, required at boot) -> command dispatcher
-  -> executePrompt(agent, mode, prompt, { tier: 'high' })   [FIFO keyed by channelId]
+  -> executePrompt(agent, mode, prompt, { channelId })   [FIFO keyed by channelId]
        mode admin -> host CLI, mode sandbox -> docker exec in the single container
-Scheduler (minute ticker) -> script and/or agent prompt (medium tier) -> notify job.channel_id
+Scheduler (minute ticker) -> script and/or agent prompt (scheduled: true) -> notify job.channel_id
 ```
 
-- Each channel (DM and public thread included) has its own `mode` (`admin`/`sandbox`), `agent` (`claude`/`codex`) and session, persisted in `ADMIN_USER_HOME/.claudiscord/sessions.json`. A thread snapshots its parent's mode/agent on first contact but starts a fresh session; a `/fork` thread snapshots its source's mode/agent/`depotPath` and forks its session on the first run (`forkFrom`), so the source is never touched. That first run misses the prompt cache: the system prompt carries the thread name.
+- Each channel (DM and public thread included) has its own `mode` (`admin`/`sandbox`), `agent` (`claude`/`codex`) and session, persisted in `ADMIN_USER_HOME/.claudiscord/sessions.json`. A thread snapshots its parent's mode/agent on first contact but starts a fresh session; a `/fork` thread snapshots its source's mode/agent/model/`depotPath` and forks its session on the first run (`forkFrom`), so the source is never touched. That first run misses the prompt cache: the system prompt carries the thread name.
 - `/btw` answers from a copy of the channel's session that nothing keeps (`ephemeral`: `--no-session-persistence` / `--ephemeral`, no session write even on error). It queues in the channel FIFO like a message, so it never copies a turn in flight and its no-session refusal (`SESSION_REQUIRED`) is checked at its turn, and keeps the system prompt unchanged so the cache still matches; its marker goes in the user turn.
 - `/compact` summarizes the session in place, as a turn of its own in the channel FIFO like `/btw`. It runs with the channel's usual model, effort and system prompt so it can match the prompt cache (confirmed for Claude, not measurable for Codex). Claude takes `/compact` as a prompt; Codex needs `app-server` (`thread/compact/start`). The slash command's only reply is the outcome, deferred behind Discord's "thinking" placeholder after 2 s (editing a posted message would mark it "(edited)"); past the 15-min interaction token, the outcome is a plain message.
 - `sessionId` belongs to the agent (Claude UUID vs Codex thread id): `/new`, a mode switch or an agent switch reset it, and are refused while the channel is busy.
@@ -26,7 +26,7 @@ Scheduler (minute ticker) -> script and/or agent prompt (medium tier) -> notify 
 src/index.js       Discord handler, message batching, slash-command adapter, thread/upload handling
 src/config.js      .env, paths, constants, AGENT_MODELS, REASONING_EFFORT
 src/prompts.js     System prompt (agent-agnostic), scheduling doc, GPT-Live instructions, SOUL.md and LEXICON.md
-src/executor.js    executePrompt: tier→model, host/sandbox env, session persistence
+src/executor.js    executePrompt: model selection, host/sandbox env, session persistence
 src/queue.js       Per-channel FIFOs, maintenance gate, running-run registry (/stop)
 src/spawn.js       spawnCollect: subprocess runner (cancellable, line streaming)
 src/claude.js      Claude exec/login/usage/version + progress parsing
@@ -45,8 +45,8 @@ scripts/update-sandbox.sh   apt upgrade inside the container (/upgrade)
 
 ## Models
 
-- `AGENT_MODELS` has two tiers per agent: interactive prompts (text, voice) run `high`, jobs run `medium`. Nothing is user-selectable or persisted.
-- Tier→model resolution lives **only** in `executor.js`. Reasoning effort is always `REASONING_EFFORT`; both override local CLI config.
+- `/model` stores a validated short name for the session without changing its id. Text, voice delegations, `/btw` and `/compact` use that choice or the agent default. `dropSession` clears it. Like other session changes, `/model` is refused on a busy channel.
+- `executor.js` resolves the CLI id from `AGENT_MODELS` inside the queue. Scheduled prompts always use the agent's job model, even on a shared session. Both model and `REASONING_EFFORT` override local CLI config.
 
 ## Queues and stopping
 
@@ -55,7 +55,7 @@ scripts/update-sandbox.sh   apt upgrade inside the container (/upgrade)
 - `/stop` kills the running process, not the queue. Registry keyed by the queue key (not `channelId`) so an isolated job is stoppable from the channel it blocks.
 - A stopped run rejects `CANCELLED` with its partial output, from which adapters recover the session id; a stopped job skips `recordJobRun`.
 - Host runs are `detached` so the whole process group is killed. Sandbox runs need a second, container-side kill: `docker exec` does not propagate signals, so `killContainerRun` matches the `CLAUDISCORD_RUN=<uuid>` env marker (never the command name: other channels share the container). The service's `ExecStopPost` does the same at stop.
-- Interactive runs have no timeout. Only the `medium` tier gets `JOB_TIMEOUT_MS` (1 h), rejecting `TIMEOUT` through the same kill path.
+- Agent prompts have no timeout. Only job scripts set `JOB_SCRIPT_TIMEOUT_MS` and `JOB_SCRIPT_MAX_BYTES`.
 
 ## Sandbox
 
@@ -82,14 +82,14 @@ scripts/update-sandbox.sh   apt upgrade inside the container (/upgrade)
 
 ## Slash commands
 
-`COMMANDS` in `commands.js` is the single source for text and native slash commands; `runCommand()` holds the shared gating. Options (required strings) exist on the native side only: the text path matches the whole content and passes none, except `/btw <question>`, matched by prefix. All Discord interaction plumbing stays in `index.js` (`registerSlashCommands` on ready, global scope). Requires the `applications.commands` OAuth scope.
+`COMMANDS` in `commands.js` is the single source for text and native slash commands; `runCommand()` holds the shared gating. Native options are required strings. The text path matches whole commands and accepts arguments for `/btw <question>` and `/model <name>`. All Discord interaction plumbing stays in `index.js` (`registerSlashCommands` on ready, global scope). Requires the `applications.commands` OAuth scope.
 
 ## Voice
 
 - `<mode home>/LEXICON.md` (a sentence citing names and jargon, in the spoken language: Whisper often ignores a bare list) feeds speech recognition only, for the channel's mode: the Groq `prompt` and the GPT-Live instructions. `SOUL.md` is the persona, shared with the agent.
 - Voice messages (flag `IsVoiceMessage` only, not audio attachments) → Groq Whisper (`stt.js`), echoed as `🎙️ <text>`. Text wins over voice; no `GROQ_API_KEY` → dropped.
 - `/voice` in a voice channel's chat starts a GPT-Live call (`live.js`) on the **host** Codex ChatGPT login. Undocumented wire, expect breakage. The CLI only refreshes that token when it runs, so an expired one is first refreshed through `codex app-server` (`account/read`, no quota). Audio uses RTP Opus both ways; offering `oai-events` enables the remote track. Input silence starts before waiting for the first remote packet. The sideband carries control events; its duplicate PCM audio is ignored. Output passes original 20 ms Opus packets to Discord through a bounded jitter buffer (`voice.js`), with 400 ms initial reserve per burst. Decoded pauses can gain up to 200 ms to refill that reserve; inserted silence is logged separately. A persistent decoder measures activity in sequence order, including during idle and barge-in; 400 ms of decoded silence ends the burst. Missing frames get 20 ms silence. `live.js` supplies binary NTP fractions for werift sender reports and absolute send times. Burst logs report missing playback, packet loss and added pause time.
-- The call has no tools: every delegation goes through `executePrompt` (`high` tier, channel FIFO, `voice: true` prompt flag). GPT-Live delegates mid-sentence, so delegations are batched per call: held until the user's turn ends, merged into until the batch starts (`voice.js::handleDelegation`). GPT-Live also re-sends started requests on its own: until the next user turn, a delegation repeating an earlier one word for word is dropped. A user turn begun during pending voice work, or the first one after a result, goes through the same FIFO from its completed transcript if GPT-Live did not delegate it. The agent can silently dismiss small talk (`VOICE_NO_ACTION`), even in an explicit delegation, which then gets a short spoken result. A late hand-off for a recovered turn is deduplicated. A result arriving while a later explicit delegation is pending is flagged as possibly outdated. A batch also carries the turns spoken since the previous one, as a delegation holds only the user's speech up to the hand-off, often a fragment. The session is the voice channel's `channelId`, shared with its chat. Each join resets it (skipped while a task runs there), so voice-created jobs must be isolated; agent switches are locked while the call is active.
+- The call has no tools: every delegation goes through `executePrompt` (session model, channel FIFO, `voice: true` prompt flag). GPT-Live delegates mid-sentence, so delegations are batched per call: held until the user's turn ends, merged into until the batch starts (`voice.js::handleDelegation`). GPT-Live also re-sends started requests on its own: until the next user turn, a delegation repeating an earlier one word for word is dropped. A user turn begun during pending voice work, or the first one after a result, goes through the same FIFO from its completed transcript if GPT-Live did not delegate it. The agent can silently dismiss small talk (`VOICE_NO_ACTION`), even in an explicit delegation, which then gets a short spoken result. A late hand-off for a recovered turn is deduplicated. A result arriving while a later explicit delegation is pending is flagged as possibly outdated. A batch also carries the turns spoken since the previous one, as a delegation holds only the user's speech up to the hand-off, often a fragment. The session is the voice channel's `channelId`, shared with its chat. Each join resets it (skipped while a task runs there), so voice-created jobs must be isolated; agent switches are locked while the call is active.
 - `/autojoin` is a per-channel allowlist persisted in `sessions.json`, on purpose: the bot must never join calls with other people by default. A failed autojoin is posted to the channel's chat.
 
 ## Uploads, progress, sessions
@@ -97,4 +97,4 @@ scripts/update-sandbox.sh   apt upgrade inside the container (/upgrade)
 - Uploads go to `<home>/.claudiscord/files/` per mode (chowned in the sandbox). The saved paths prefix the prompt; an upload-only message gets a bot-written prompt listing them.
 - Outbound files: `[[attach: /absolute/path]]` lines in a final answer are stripped and their files posted in the same message as the end of the text (`attachments.js`, called in `executePrompt`, so prompts, jobs and voice all get them). End of turn only, so the system prompt has agents move a temporary file to the uploads directory before attaching it. Sandbox files are read through `docker exec` as the container user: a planted symlink resolves inside the container, never to a host file. A file that cannot be read or sent leaves a notice. Discord's size limit varies per server, so it is not hardcoded; `ATTACH_MAX_BYTES` only caps an answer's total as a memory guard.
 - Progress relay: each agent maps stream lines to `{ icon, summary, detail }`, `discord.js` renders one edited message. Only the answer may notify: this line, the 📨, 🎙️ and 📎 echoes of a text channel, and every message of an answer after the first are sent `SILENT`. Updates are fire-and-forget and must never disturb the run. Jobs pass no `onProgress`; voice relays it to the chat (no typing indicator) and as silent context to the call.
-- `sessions.json` entries: `mode, agent, sessionId, forkFrom, context, lastName, depotPath, diffGistId, autojoin`. Claude stores `context` as `{ used, limit? }` from the last request and its local context summary (after `/compact`, the summary alone). For Codex, `/status` reads the session rollout and configured limits on demand. `depotPath` is cleared by a mode switch. Agent-less legacy entries load as Claude. Startup purge only removes channels on Discord error 10003.
+- `sessions.json` entries: `mode, agent, model, sessionId, forkFrom, context, lastName, depotPath, diffGistId, autojoin`. Claude stores `context` as `{ used, limit? }` from the last request and its local context summary (after `/compact`, the summary alone). For Codex, `/status` reads the session rollout and configured limits on demand. `depotPath` is cleared by a mode switch. Agent-less legacy entries load as Claude. Startup purge only removes channels on Discord error 10003.

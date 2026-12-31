@@ -533,7 +533,6 @@ async function executeCodex(prompt, options = {}, env) {
 		systemPrompt = null,
 		model = null,
 		cancelKey = null,
-		timeoutMs = 0,
 		stopInfo,
 		onProgress = null,
 	} = options;
@@ -551,7 +550,7 @@ async function executeCodex(prompt, options = {}, env) {
 		execution = await env.spawn(
 			buildCodexArgs({ sessionId, fork, ephemeral, systemPrompt, model }),
 			{
-				input: prompt, cancelKey, timeoutMs, stopInfo,
+				input: prompt, cancelKey, stopInfo,
 				onLine: onProgress ? line => onProgress(codexProgress(line)) : null,
 			},
 		);

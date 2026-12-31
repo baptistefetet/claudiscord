@@ -473,7 +473,6 @@ function dispatchBatch(session, batch) {
 	executePrompt(batch.agent, batch.mode, take, {
 		channelId,
 		systemPrompt: buildVoiceSystemPrompt(session),
-		tier: 'high',
 		onProgress,
 	})
 		.finally(() => {
@@ -854,7 +853,7 @@ async function maybeAutojoin(channel, seen = new Set()) {
 	try {
 		const session = await joinVoice(channel);
 		log.info(`voice: autojoined ${channel.id}`);
-		await postToChat(session, `🎙️ Autojoin — voice assistant joined **${resolveChannelName(channel)}** (mode **${sessions.getMode(channel.id)}**, agent **${sessions.getAgent(channel.id)}**). Send \`/voice\` to stop it.`);
+		await postToChat(session, `🎙️ Autojoin — voice assistant joined **${resolveChannelName(channel)}** (mode **${sessions.getMode(channel.id)}**, agent **${sessions.getAgent(channel.id)}**, model **${sessions.getModel(channel.id)}**). Send \`/voice\` to stop it.`);
 	} catch (err) {
 		log.error('voice autojoin failed:', err.message || err);
 		// Not awaited: nothing guards joins until reconcile below runs.

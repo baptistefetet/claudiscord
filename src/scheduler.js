@@ -1,7 +1,7 @@
 const path = require('node:path');
 const cron = require('node-cron');
 const {
-	AUTHORIZED_USER_ID, JOB_TIMEOUT_MS, ADMIN_USER_HOME, SANDBOX_USER_HOME, STATE_DIR,
+	AUTHORIZED_USER_ID, ADMIN_USER_HOME, SANDBOX_USER_HOME, STATE_DIR,
 	JOB_SCRIPTS_DIR, JOB_SCRIPT_TIMEOUT_MS, JOB_SCRIPT_MAX_BYTES,
 } = require('./config');
 const { spawnCollect } = require('./spawn');
@@ -297,7 +297,7 @@ async function executeJob(job) {
 		const jobOptions = {
 			queueKey: channelId,
 			systemPrompt: jobSystemPrompt,
-			tier: 'medium',
+			scheduled: true,
 			// A job runs unannounced, so `/stop` has to name it: the user reaching
 			// for that command only knows their channel is busy, not why.
 			stopInfo: { label: `scheduled job '${id}'`, note: 'its schedule is unchanged' },
@@ -340,12 +340,7 @@ async function executeJob(job) {
 		}
 		lastSessionId = err.sessionId || lastSessionId;
 		log.error(`Job '${key}': ERROR (code ${err.code || 'unknown'})`, err.message);
-		// A crash produces no output, so it cannot opt out: always reported. A
-		// timeout is one of those failures \u2014 unlike `/stop` above, nobody decided
-		// it \u2014 so the occurrence is consumed like any other failed run.
-		const reason = err.code === 'TIMEOUT'
-			? `Run exceeded the ${JOB_TIMEOUT_MS / 60000}-minute limit and was killed.`
-			: `Agent failed with code ${err.code || 'unknown'}.`;
+		const reason = `Agent failed with code ${err.code || 'unknown'}.`;
 		if (promptContext?.channelId) {
 			await sendToChannel(channelId, `\u{1F6A8} **Job '${id}' \u2014 ERROR**\n${reason}`).catch(e => log.error('Notify failed:', e.message));
 		} else {

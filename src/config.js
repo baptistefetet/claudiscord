@@ -74,10 +74,6 @@ const SHELL_TIMEOUT_MS = 300_000;
 const KILL_GRACE_MS = 5000; // SIGTERM→SIGKILL grace for killed child processes
 const DOCKER_CMD_TIMEOUT = 30_000;
 const UPGRADE_TIMEOUT_MS = 600_000; // Sandbox apt upgrade
-// Scheduled runs only. An interactive prompt has an operator watching it and
-// `/stop` to end it; a job fires with nobody there, and a stuck one holds its
-// channel's queue and blocks maintenance until someone notices.
-const JOB_TIMEOUT_MS = 3_600_000;
 const JOB_SCRIPT_TIMEOUT_MS = 15_000;
 const JOB_SCRIPT_MAX_BYTES = 16 * 1024;
 // How long `/stop` waits for the process to actually exit before answering.
@@ -134,12 +130,10 @@ if (!CLAUDE_AVAILABLE && !CODEX_AVAILABLE) {
 // fallback for a stored agent that is no longer valid.
 const CHANNEL_DEFAULT_AGENT = CLAUDE_AVAILABLE ? 'claude' : 'codex';
 
-// Two model tiers per agent. Interactive prompts (text + voice) use `high`,
-// scheduled jobs use `medium`. src/executor.js is the only resolver — no caller
-// ever names a concrete model id.
+// Sessions store short names. Only the executor needs the CLI identifiers.
 const AGENT_MODELS = {
-	claude: { high: 'opus', medium: 'sonnet' },
-	codex: { high: 'gpt-6.3-astra', medium: 'gpt-6.2-sol' },
+	claude: { default: 'opus', job: 'sonnet', ids: { opus: 'opus', sonnet: 'sonnet' } },
+	codex: { default: 'astra', job: 'sol', ids: { astra: 'gpt-6.3-astra', sol: 'gpt-6.2-sol' } },
 };
 
 // Single reasoning effort for every agent and every model above. Claude takes it
@@ -199,7 +193,6 @@ module.exports = {
 	REASONING_EFFORT,
 	DOCKER_CMD_TIMEOUT,
 	UPGRADE_TIMEOUT_MS,
-	JOB_TIMEOUT_MS,
 	JOB_SCRIPT_TIMEOUT_MS,
 	JOB_SCRIPT_MAX_BYTES,
 	STOP_REPORT_TIMEOUT_MS,

@@ -3,6 +3,7 @@ const {
 	ADMIN_SESSIONS_FILE,
 	VALID_AGENTS,
 	CHANNEL_DEFAULT_AGENT,
+	AGENT_MODELS,
 } = require('./config');
 const log = require('./logger');
 
@@ -13,6 +14,7 @@ const log = require('./logger');
  *     "<channelId>": {
  *       "mode": "admin"|"sandbox",
  *       "agent": "claude"|"codex",
+ *       "model": null | "<short model name>",
  *       "sessionId": "<uuid>",
  *       "autojoin": true|false,
  *       "depotPath": null | "<git repository root>",
@@ -33,7 +35,7 @@ const log = require('./logger');
  * autojoin: per-voice-channel policy, see src/voice.js.
  */
 
-/** @type {Map<string, {mode?: string, agent?: string, sessionId?: string, autojoin?: boolean, lastName?: string}>} */
+/** @type {Map<string, {mode?: string, agent?: string, model?: string|null, sessionId?: string, autojoin?: boolean, lastName?: string}>} */
 const channels = new Map();
 
 // In-memory only. Gates the one-time thread-starter injection against the race
@@ -71,6 +73,7 @@ function fireSessionCleared(channelId, reason) {
 function dropSession(entry, channelId, reason) {
 	const had = Boolean(entry.sessionId);
 	entry.sessionId = null;
+	entry.model = null;
 	entry.context = null;
 	entry.forkFrom = null;
 	starterClaimed.delete(channelId);
@@ -98,6 +101,7 @@ function load() {
 				channels.set(id, {
 					mode,
 					agent,
+					model: validModel(agent, entry.model) ? entry.model : null,
 					sessionId,
 					autojoin: entry.autojoin === true,
 					lastName: typeof entry.lastName === 'string' ? entry.lastName : null,
@@ -151,7 +155,7 @@ function ensureFromParent(channelId, parentId) {
 }
 
 /**
- * Set up a /fork thread from its source channel: same mode, agent and repository,
+ * Set up a /fork thread from its source channel: same mode, agent, model and repository,
  * and the source session to fork on the first run. Returns false when the source
  * has no session to fork.
  */
@@ -162,6 +166,7 @@ function forkChannel(channelId, sourceId) {
 		mode: source.mode === 'sandbox' ? 'sandbox' : 'admin',
 		agent: VALID_AGENTS.includes(source.agent) ? source.agent : CHANNEL_DEFAULT_AGENT,
 		sessionId: null,
+		model: source.model,
 		forkFrom: source.sessionId,
 		autojoin: false,
 		lastName: null,
@@ -217,6 +222,24 @@ function setAgent(channelId, agent) {
 	entry.agent = agent;
 	dropSession(entry, channelId, 'agent switch');
 	log.info(`Channel ${channelId} agent set to: ${agent}; session cleared`);
+}
+
+function validModel(agent, name) {
+	return typeof name === 'string' && Object.hasOwn(AGENT_MODELS[agent].ids, name);
+}
+
+function getModel(channelId) {
+	return channels.get(channelId)?.model || AGENT_MODELS[getAgent(channelId)].default;
+}
+
+function setModel(channelId, name) {
+	const agent = getAgent(channelId);
+	if (!validModel(agent, name)) return false;
+	if (getModel(channelId) !== name) {
+		ensureChannel(channelId).model = name === AGENT_MODELS[agent].default ? null : name;
+		persist();
+	}
+	return true;
 }
 
 function getAutojoin(channelId) {
@@ -350,6 +373,8 @@ module.exports = {
 	setMode,
 	getAgent,
 	setAgent,
+	getModel,
+	setModel,
 	getAutojoin,
 	setAutojoin,
 	listAutojoinChannelIds,

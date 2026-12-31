@@ -214,7 +214,7 @@ test('the prompt carries the turns spoken since the previous batch, escaped', t 
 		+ '</realtime_delegation>');
 	assert.deepEqual(v.session.transcript, []);
 	assert.equal(v.runs[0].options.channelId, 'voice-channel');
-	assert.equal(v.runs[0].options.tier, 'high');
+	assert.ok(!v.runs[0].options.scheduled);
 });
 
 test('a sentence of another user turn is merged on its own line', t => {

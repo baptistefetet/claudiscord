@@ -9,7 +9,7 @@ A single-user Discord bot that drives [Claude Code](https://docs.anthropic.com/e
 
 - **One conversation per channel**: each channel, DM or thread has its own session, mode and agent. The channel topic is injected as standing context. Prompts are queued per channel, and different channels run in parallel.
 - **Live progress** of the running prompt, which can be stopped without losing the conversation.
-- **Fixed models**: prompts use the agent's high model (`opus` / `gpt-6.3-astra`), jobs the medium one (`sonnet` / `gpt-6.2-sol`), reasoning effort `xhigh`.
+- **Model selection** with `/model` for each conversation. Codex defaults to `astra` (`gpt-6.3-astra`) and also supports `sol` (`gpt-6.2-sol`). Claude defaults to `opus` and also supports `sonnet`. Reasoning effort is `xhigh`.
 - **Scheduled jobs.** Ask “Check disk usage every morning and alert me only if it exceeds 90%.” Alerts go to the channel where you asked. Checks can run as often as once a minute.
 - **Repository diff**: each channel can point at a git repository, whose uncommitted changes are published on demand as a secret gist.
 - **Voice**: voice messages are transcribed (Groq Whisper). In voice channels, a realtime voice assistant (GPT-Live, on your ChatGPT subscription) holds the conversation and hands tasks to the channel's agent.
@@ -81,12 +81,13 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 
 | Command | Description |
 |---------|-------------|
-| `/new` | New conversation in this channel |
+| `/new` | New conversation with the agent's default model |
+| `/model <name>` | Switch models without clearing the conversation. Use `astra` or `sol` for Codex, `opus` or `sonnet` for Claude |
 | `/fork <name> <message>` | New thread continuing a copy of this channel's conversation |
 | `/btw <question>` | Side question answered in reply, from a throwaway copy of this channel's conversation |
 | `/compact` | Summarize this channel's conversation to shrink its context, best done before a long pause |
 | `/stop` | Stop the running prompt (queued ones start next) |
-| `/status` | Mode, agent, conversation size in tokens and percentage of the effective context window when known, runtime status |
+| `/status` | Mode, agent, selected model, conversation size in tokens and percentage of the last known context window, runtime status |
 | `/usage` | Claude and Codex account usage |
 | `/version` | Agent CLI versions (warns on a stale sandbox mount) |
 | `/skills` | Skills of both agents in both environments |
@@ -103,7 +104,11 @@ New channels start in admin mode with Claude (Codex if Claude is absent). Authen
 | `/restart` | Admin: restart the service |
 | `!<command>` | Shell command on the host or in the container |
 
-**Managing jobs.** To change or cancel a job, ask in the mode where you created it. Try “Move the disk check to 8 AM” or “Cancel the disk check.”
+**Changing models.** Run `/model sol` or another supported name while the channel is idle. The choice survives restarts and carries over to `/fork`. New conversations, including after a mode or agent switch, use the default model. Joining a voice call also starts a new conversation unless the channel is busy.
+
+**Managing jobs.** Scheduled agent runs always use `sol` or `sonnet`, even in a shared conversation. They have no time limit. Use `/stop` to interrupt one. Job scripts have a separate 15-second limit.
+
+To change or cancel a job, ask in the mode where you created it. Try “Move the disk check to 8 AM” or “Cancel the disk check.”
 
 When you reset a conversation with `/new` or switch agents or modes, Claudiscord cancels the jobs tied to that conversation and tells you which ones. Independent jobs, including those created during a live voice call, keep running.
 

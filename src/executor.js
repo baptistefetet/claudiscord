@@ -7,7 +7,7 @@ const {
 const { runQueued } = require('./queue');
 const { takeAttachments } = require('./attachments');
 const sessions = require('./sessions');
-const { AGENT_MODELS, JOB_TIMEOUT_MS } = require('./config');
+const { AGENT_MODELS } = require('./config');
 
 /**
  * Execute a prompt with the selected agent and environment. Executions are FIFO
@@ -21,8 +21,7 @@ const { AGENT_MODELS, JOB_TIMEOUT_MS } = require('./config');
  * `requireSession` refuses to start when the channel has no live session, for a
  * caller that must join an EXISTING conversation rather than open one.
  *
- * `tier` ('high' for interactive prompts, 'medium' for scheduled jobs) is turned
- * into a concrete model id here and nowhere else, so no caller names a model.
+ * Scheduled runs use the agent's job model even when joining a live session.
  *
  * `prompt` may be a function, called once when the run reaches the head of the
  * queue, so a caller can keep appending to it while it waits.
@@ -37,7 +36,7 @@ function executePrompt(agent, mode, prompt, options = {}) {
 	const {
 		channelId,
 		queueKey = channelId,
-		tier = 'high',
+		scheduled = false,
 		requireSession = false,
 		ephemeral = false,
 		stopInfo,
@@ -75,8 +74,9 @@ function executePrompt(agent, mode, prompt, options = {}) {
 
 		const models = AGENT_MODELS[agent];
 		if (!models) throw new Error(`Unknown agent: ${agent}`);
-		const model = models[tier];
-		if (!model) throw new Error(`Unknown model tier: ${tier}`);
+		const name = scheduled ? models.job : (channelId ? sessions.getModel(channelId) : models.default);
+		const model = models.ids[name];
+		if (!model) throw new Error(`Unknown ${agent} model: ${name}`);
 		// Keyed on queueKey, not channelId: an isolated job withholds channelId but
 		// still occupies a channel's FIFO, so `/stop` typed there must reach it —
 		// it is exactly what is blocking that channel.
@@ -87,9 +87,6 @@ function executePrompt(agent, mode, prompt, options = {}) {
 			ephemeral,
 			model,
 			cancelKey: queueKey || null,
-			// Only scheduled runs get a deadline; an interactive one has an
-			// operator and `/stop`.
-			timeoutMs: tier === 'medium' ? JOB_TIMEOUT_MS : 0,
 			// How `/stop` names this run. Only a caller nobody is watching needs to
 			// say; an interactive prompt takes spawn.js's default.
 			...(stopInfo ? { stopInfo } : {}),
@@ -132,8 +129,7 @@ function executePrompt(agent, mode, prompt, options = {}) {
 		} catch (err) {
 			if (channelId && !ephemeral && sessionContextIsCurrent()) {
 				if (err.sessionId) sessions.setSessionId(channelId, err.sessionId);
-				// A failed, cancelled or timed-out turn still grew the
-				// conversation; dropping it would undercount it.
+				// A failed or cancelled turn can still grow the conversation.
 				sessions.setContext(channelId, err.context);
 			}
 			throw err;
