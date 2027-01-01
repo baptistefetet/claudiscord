@@ -356,7 +356,7 @@ function conversationLine(context) {
 		if (n % 1_000_000 === 0) return `${n / 1_000_000}M`;
 		return n < 1000 ? String(n) : `${Math.round(n / 1000)}k`;
 	};
-	const line = `\nLast measured context: ${tokens(used)}`;
+	const line = `\nContext: ${tokens(used)}`;
 	if (!Number.isSafeInteger(limit) || limit <= 0) return `${line} tokens`;
 	return `${line} / ${tokens(limit)} tokens (${Math.round(used * 100 / limit)}%)`;
 }
